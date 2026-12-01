@@ -57,7 +57,11 @@ evaluation stay read-only; retention is a separate explicit operation.
 - Always preserve the explicit plan, canonical source receipt projection
   and operation accounting, including planned-but-not-started sources.
   Partial output when local history is missing, a source fails, an
-  output/stage budget is exceeded, or deadline stops work. Preflight
+  output/stage budget is exceeded, or deadline stops work. If final live
+  synthesis fails, completed projected receipts and accepted signal rows
+  remain separately recoverable with original request IDs; the fragment
+  is not a canonical validation report. Unknown accounting is explicit.
+  Preflight
   invalid caller inputs fail closed before any live I/O. Original
   investigation/validation/forecast/evaluation status and uncertainty
   remain in each retained stage. No automatic decision or best model.

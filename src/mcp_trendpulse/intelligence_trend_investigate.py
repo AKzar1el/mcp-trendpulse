@@ -361,7 +361,7 @@ def investigate_trend_signals(*, requests=(), imported_signals=(), execute=False
             out["signal_ids"] = sorted({add(row, out["request_id"]) for row in accepted})
         receipts.append(out)
         if _execution_control is not None:
-            _execution_control.after(request, out)
+            _execution_control.after(request, out, [records[i] for i in out["signal_ids"]])
 
     rows = [records[k] for k in sorted(records)]
     # Existing analysis surfaces retain their own limits and semantics.

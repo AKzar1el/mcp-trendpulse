@@ -1,6 +1,4 @@
 """V7.05 bounded orchestration against actual adapter and local history contracts."""
-from datetime import datetime
-
 import pytest
 
 from mcp_trendpulse import intelligence_package_downloads as packages
@@ -225,3 +223,45 @@ def test_deadline_before_live_dispatch_retains_plan(monkeypatch):
                                       budget=workflow.ResearchBudget(max_provider_requests=2, max_seconds=1))
     assert r["status"] == "partial_workflow" and r["stop_reason"] == "deadline_reached"
     assert r["provider_requests_started"] == 0 and all(x["status"] == "planned" for x in r["source_receipts"])
+
+
+def test_synthesis_failure_preserves_completed_live_source_receipts(monkeypatch):
+    monkeypatch.setattr(packages, "_http_get", lambda *args: (200, npm_payload()))
+    original = trend.synthesize_public_research
+
+    def fail_on_downloads(rows):
+        if any(s["source_id"] == "npm_package_downloads" for s in rows):
+            raise RuntimeError("Internal synthesis error with private diagnostic text")
+        return original(rows)
+
+    monkeypatch.setattr(trend, "synthesize_public_research", fail_on_downloads)
+    r = workflow.run_research_workflow(
+        requests=[package_requests()[1]], execute=True, budget=workflow.ResearchBudget(max_provider_requests=1),
+    )
+    assert r["status"] == "partial_workflow"
+    assert stages(r)["live_collection"]["result_status"] == "local_stage_unexpected_error"
+    assert r["source_receipts"][0]["status"] == "observed"
+    assert r["source_receipts_from_completed_live_report"] is False
+    assert len(r["recovered_collection_signals"]) == 7
+    assert {s["signal_id"] for s in r["recovered_collection_signals"]} == set(r["source_receipts"][0]["signal_ids"])
+    assert not r["recovered_signals_fully_synthesized"]
+    assert r["provider_requests_started"] == 1 and r["network_performed"] is True
+
+
+def test_cache_hit_reuses_original_capture_without_transport(monkeypatch):
+    calls = []
+
+    def fetch(*args):
+        calls.append(True)
+        return 200, npm_payload()
+
+    monkeypatch.setattr(packages, "_http_get", fetch)
+    args = {"requests": [package_requests()[1]], "execute": True,
+            "budget": workflow.ResearchBudget(max_provider_requests=1)}
+    first = workflow.run_research_workflow(**args)
+    second = workflow.run_research_workflow(**args)
+    assert len(calls) == 1 and first["provider_requests_started"] == 1
+    assert second["provider_requests_started"] == 0 and not second["network_performed"]
+    assert second["source_receipts"][0]["cache_hit"]
+    assert second["source_receipts"][0]["observed_at"] == first["source_receipts"][0]["observed_at"]
+    assert second["source_receipts"][0]["signal_ids"] == first["source_receipts"][0]["signal_ids"]

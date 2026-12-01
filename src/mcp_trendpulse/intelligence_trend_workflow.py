@@ -53,6 +53,8 @@ class _ExecutionControl:
         self.observed_sources = 0
         self.stop_reason = None
         self.operations = []
+        self.receipts = {}
+        self.accepted_signals = {}
         self._active = None
 
     def expired(self):
@@ -73,6 +75,7 @@ class _ExecutionControl:
             "adapter_requests_attempted": 0, "adapter_status": "planned",
         }
         self.operations.append(row)
+        self.receipts[request.source] = receipt
         if reason:
             self.stop_reason = reason
             return False
@@ -105,11 +108,17 @@ class _ExecutionControl:
 
         return guarded
 
-    def after(self, request, receipt):
+    def after(self, request, receipt, accepted):
         row = self._active
         if row is None or row["source"] != request.source:
             raise RuntimeError("Research operation accounting mismatch")
         row.update(adapter_requests_attempted=receipt["requests_attempted"], adapter_status=receipt["status"])
+        self.receipts[request.source] = receipt
+        for signal in accepted:
+            sid = _digest(signal)
+            item = self.accepted_signals.setdefault(sid, {"signal_id": sid, "signal": signal, "request_ids": []})
+            if receipt["request_id"] not in item["request_ids"]:
+                item["request_ids"].append(receipt["request_id"])
         if (receipt["requests_attempted"] != row["transport_requests_started"] + row["transport_requests_denied"]
                 or receipt["status"] == "invalid_adapter_receipt"):
             row["dispatch_status"] = "accounting_uncertain"
@@ -120,6 +129,8 @@ class _ExecutionControl:
             row["dispatch_status"] = "completed"
             if receipt["status"] == "observed" and receipt["signal_ids"]:
                 self.observed_sources += 1
+            if receipt["status"] == "input_capacity_exceeded":
+                self.stop_reason = "input_capacity_exhausted"
         self._active = None
         if self.stop_reason is None:
             if self.expired():
@@ -158,12 +169,14 @@ class _Stages:
             return None
         try:
             return self.save(name, fn())
-        except (ValueError, OSError, sqlite3.Error):
+        except Exception as exc:
             if preflight:
                 raise
             # Never include paths, raw provider output or exception text.
+            known = isinstance(exc, (ValueError, OSError, sqlite3.Error))
             self.rows.append({"stage": name, "execution_status": "failed",
-                              "result_status": "local_stage_unavailable_or_invalid",
+                              "result_status": ("local_stage_unavailable_or_invalid" if known
+                                                else "local_stage_unexpected_error"),
                               "result_id": None, "payload_omitted": False, "result": None})
             return None
 
@@ -242,7 +255,12 @@ def run_research_workflow(*, requests=(), imported_signals=(), history_path=None
     elif execute:
         stages.rows.append({"stage": "live_collection", "execution_status": "skipped_deadline",
                             "result_status": None, "result_id": None, "payload_omitted": False, "result": None})
-    receipts = (collected if collected is not None else plan)["source_receipts"]
+    receipts = (collected["source_receipts"] if collected is not None else [
+        control.receipts.get(r["request"]["source"], r) for r in plan["source_receipts"]
+    ])
+    recovered_signals = ([] if collected is not None else [
+        control.accepted_signals[i] for i in sorted(control.accepted_signals)
+    ])
     # Preserve the explicit plan even when a stage payload is omitted. For an
     # uncompleted live report, operations still expose exact transport counts
     # and attempted source outcomes; do not present plan rows as observations.
@@ -279,9 +297,13 @@ def run_research_workflow(*, requests=(), imported_signals=(), history_path=None
         "source_operations": control.operations, "source_receipts": receipts,
         "collection_report_id": collected["report_id"] if collected is not None else None,
         "source_receipts_from_completed_live_report": collected is not None,
+        "recovered_collection_signals": recovered_signals,
+        "recovered_signals_fully_synthesized": False,
         "collection_plan_id": plan["report_id"], "stages": stages.rows,
         "stage_payload_bytes": stages.payload_bytes,
-        "network_performed": bool(control.started_requests), "paid_services_used": False,
+        "network_performed": (True if control.started_requests else None
+                              if control.stop_reason == "source_accounting_uncertain" else False),
+        "paid_services_used": False,
         "automatic_retries": False, "automatic_followup_queries": False,
         "history_written": False, "monitor_state_written": False, "outbound_sent": False,
         "predictive_superiority_verified": False, "global_trend_verdict": None,
@@ -295,6 +317,7 @@ def run_research_workflow(*, requests=(), imported_signals=(), history_path=None
             "The observed-source stopping target counts complete source receipts, not source independence or adequate evidence.",
             "Forecasts and optional evaluation use only retained history at the initial cutoff, never newly fetched or backdated imports.",
             "Source failures, omitted detail, planned sources and stage abstentions are not negative evidence or zero measurements.",
+            "If live report synthesis fails, completed projected receipts and accepted transport signals are retained separately; not a validated report.",
             "No prospective forecast issuance, independently verified holdout, causation, purchasing or commercial prediction is established.",
         ],
     }
