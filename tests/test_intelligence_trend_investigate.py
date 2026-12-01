@@ -30,6 +30,7 @@ def test_existing_real_multisource_example_replays_with_exact_signals():
     assert r["research_report"]["market_demand_score"] is None
     assert r["research_report"]["observed_query_candidates_total"] == 0
     assert r["advanced_comparison"]["input_records"] == 42
+    assert r["evidence_dimensions"]["distinct_signal_count"] == 42
     assert r["advanced_comparison"]["series_count"] == r["lifecycle_series_count"]
     assert r["network_performed"] is False
     assert all(x["origins"] == ["caller_import"] for x in r["signals"])
@@ -266,4 +267,19 @@ def test_impossible_success_without_cache_or_transport_is_rejected(monkeypatch):
     ])
     assert r["source_receipts"][0]["status"] == "invalid_adapter_receipt"
     assert r["status"] == "unavailable"
+
+
+def test_context_preflight_rejects_bad_goal_or_future_context_before_adapter_io(monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Adapter dispatch must not run")
+
+    monkeypatch.setattr(trend, "_dispatch", forbidden)
+    request = trend.SignalRequest(source="npm", selector="zod")
+    with pytest.raises(ValueError, match="research goal"):
+        trend.investigate_trend_signals(execute=True, requests=[request], research_goal="invented")
+    with pytest.raises(ValueError, match="after cutoff"):
+        trend.investigate_trend_signals(execute=True, requests=[request], context_snapshots=[
+            {"topic": "zod", "snapshot": {"source": "openalex", "status": "observed",
+                                         "retrieved_at": "2026-11-29T12:00:00Z"}},
+        ])
 

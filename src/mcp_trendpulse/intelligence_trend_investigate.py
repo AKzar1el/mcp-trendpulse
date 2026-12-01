@@ -22,6 +22,7 @@ from mcp_trendpulse.intelligence_research import (
 from mcp_trendpulse.intelligence_signal import TrendSignal
 from mcp_trendpulse.intelligence_stackexchange import discover_stackoverflow_questions
 from mcp_trendpulse.intelligence_trend_compare import analyze_advanced_trends
+from mcp_trendpulse.intelligence_trend_dimensions import analyze_evidence_dimensions
 from mcp_trendpulse.intelligence_wikimedia import discover_pageviews
 from mcp_trendpulse.news_intelligence_schema import FrozenModel, _digest, _text, _utc
 
@@ -274,7 +275,8 @@ def _accept(request, plan, receipt, result, cutoff):
     return out, selected
 
 
-def investigate_trend_signals(*, requests=(), imported_signals=(), execute=False, as_of=None, cache=None):
+def investigate_trend_signals(*, requests=(), imported_signals=(), execute=False, as_of=None, cache=None,
+                              context_snapshots=(), research_goal="trend_validation"):
     """Collect at most four explicitly selected existing keyless source adapters.
 
     Historical as_of is replay/plan only. Live requests use a single UTC start
@@ -313,6 +315,11 @@ def investigate_trend_signals(*, requests=(), imported_signals=(), execute=False
     if _payload_bytes(list(records.values())) > MAX_INPUT_BYTES:
         raise ValueError("Imported signals exceed M14 byte budget")
 
+    # Validate all optional saved evidence and ranking policy before live I/O.
+    dimensions = analyze_evidence_dimensions(
+        [records[k] for k in sorted(records)], as_of=start.isoformat(),
+        context_snapshots=context_snapshots, research_goal=research_goal,
+    )
     # Preflight every source and request before any live operation.
     plans = []
     for request in sorted(clean, key=lambda x: x.source):
@@ -341,6 +348,9 @@ def investigate_trend_signals(*, requests=(), imported_signals=(), execute=False
     lifecycle = analyze_lifecycle(rows) if rows and series_count <= MAX_SERIES else None
     finished = _now() if execute else start
     advanced = analyze_advanced_trends(rows, as_of=finished.isoformat()) if lifecycle is not None else None
+    if execute:
+        dimensions = analyze_evidence_dimensions(rows, as_of=finished.isoformat(),
+                                                 context_snapshots=context_snapshots, research_goal=research_goal)
     network_flags = [r["network_performed"] for r in receipts]
     counts = [r["requests_attempted"] for r in receipts]
     report = {
@@ -361,6 +371,7 @@ def investigate_trend_signals(*, requests=(), imported_signals=(), execute=False
         "research_report": research,
         "lifecycle_report": lifecycle,
         "advanced_comparison": advanced,
+        "evidence_dimensions": dimensions,
         "lifecycle_status": "analyzed" if lifecycle is not None else "series_budget_exceeded" if rows else "no_signals",
         "lifecycle_series_count": series_count,
         "provider_requests_attempted": None if None in counts else sum(counts),
