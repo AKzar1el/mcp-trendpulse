@@ -29,6 +29,8 @@ def test_existing_real_multisource_example_replays_with_exact_signals():
     assert len({x["signal"]["source_id"] for x in r["signals"]}) == 7
     assert r["research_report"]["market_demand_score"] is None
     assert r["research_report"]["observed_query_candidates_total"] == 0
+    assert r["advanced_comparison"]["input_records"] == 42
+    assert r["advanced_comparison"]["series_count"] == r["lifecycle_series_count"]
     assert r["network_performed"] is False
     assert all(x["origins"] == ["caller_import"] for x in r["signals"])
     assert r["report_id"] == _digest({k: v for k, v in r.items() if k != "report_id"})
@@ -192,6 +194,7 @@ def test_more_than_legacy_lifecycle_series_budget_is_explicit_not_truncated():
     assert r["signal_count"] == 17 and r["research_report"] is not None
     assert r["lifecycle_status"] == "series_budget_exceeded"
     assert r["lifecycle_series_count"] == 17 and r["lifecycle_report"] is None
+    assert r["advanced_comparison"] is None
 
 
 def test_discussion_adapters_retain_bounded_sampling_and_no_private_body(monkeypatch):

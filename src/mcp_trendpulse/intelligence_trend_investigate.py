@@ -21,6 +21,7 @@ from mcp_trendpulse.intelligence_research import (
 )
 from mcp_trendpulse.intelligence_signal import TrendSignal
 from mcp_trendpulse.intelligence_stackexchange import discover_stackoverflow_questions
+from mcp_trendpulse.intelligence_trend_compare import analyze_advanced_trends
 from mcp_trendpulse.intelligence_wikimedia import discover_pageviews
 from mcp_trendpulse.news_intelligence_schema import FrozenModel, _digest, _text, _utc
 
@@ -338,11 +339,13 @@ def investigate_trend_signals(*, requests=(), imported_signals=(), execute=False
     research = synthesize_public_research(rows) if rows else None
     series_count = len({_series_key(_checked_signal(row)) for row in rows})
     lifecycle = analyze_lifecycle(rows) if rows and series_count <= MAX_SERIES else None
+    finished = _now() if execute else start
+    advanced = analyze_advanced_trends(rows, as_of=finished.isoformat()) if lifecycle is not None else None
     network_flags = [r["network_performed"] for r in receipts]
     counts = [r["requests_attempted"] for r in receipts]
     report = {
         "schema_version": 1, "method": _METHOD, "execute_requested": execute,
-        "as_of": start.isoformat(), "completed_at": _now().isoformat() if execute else start.isoformat(),
+        "as_of": start.isoformat(), "completed_at": finished.isoformat(),
         "status": ("offline_replay" if rows else "planned") if not execute else (
             "observed_partial" if any(r["status"] not in _OK or r["status"] == "observed_partial" for r in receipts)
             and any(r["status"] in _OK for r in receipts) else
@@ -357,6 +360,7 @@ def investigate_trend_signals(*, requests=(), imported_signals=(), execute=False
         "signal_count": len(rows), "imported_signal_count": len(imported_signals),
         "research_report": research,
         "lifecycle_report": lifecycle,
+        "advanced_comparison": advanced,
         "lifecycle_status": "analyzed" if lifecycle is not None else "series_budget_exceeded" if rows else "no_signals",
         "lifecycle_series_count": series_count,
         "provider_requests_attempted": None if None in counts else sum(counts),
