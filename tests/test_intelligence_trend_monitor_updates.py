@@ -1,6 +1,7 @@
 """V7.04 local digest, revision and retention integration regressions."""
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 import pytest
 
@@ -12,8 +13,8 @@ from mcp_trendpulse.intelligence_trend_monitor_updates import (
 )
 from mcp_trendpulse.news_intelligence_schema import _digest, parse_news_capture
 
-from test_claim_intelligence_changes import make_graph, prior_graph
-from test_intelligence_trend_monitor import clock, evaluate, retain, setup, signal, stamp
+from tests.test_claim_intelligence_changes import make_graph, prior_graph
+from tests.test_intelligence_trend_monitor import clock, evaluate, retain, setup, signal, stamp
 
 
 def review(store, rule_id, db, **kwargs):
@@ -125,7 +126,7 @@ def test_concurrent_digest_record_once_and_expiry(tmp_path, monkeypatch):
 
 
 async def news_report(monkeypatch, day, title="Python release reported", *, url="1", query="python", empty=False):
-    monkeypatch.setattr(news, "_now", lambda: __import__("datetime").datetime.fromisoformat(stamp(day)))
+    monkeypatch.setattr(news, "_now", lambda: datetime.fromisoformat(stamp(day)))
     batch = parse_news_capture(json.dumps([] if empty else [{
         "title": title, "url": "https://news.google.com/rss/articles/" + url,
         "publish_date": "2026-11-02T10:00:00Z", "meta_site_name": "Example publisher",
@@ -161,7 +162,8 @@ async def test_news_membership_recapture_revision_and_external_rights(tmp_path, 
     assert r["updates"][0]["kind"] == "news_report_revision_review"
     assert "Python release" not in json.dumps(store.events(rid))
     assert store.get(rid) == state
-    assert "Local watch digest (not sent)" in format_watch_digest_markdown(r)
+    markdown = format_watch_digest_markdown(r)
+    assert "Local watch digest (not sent)" in markdown and "Python release report revised" in markdown
 
 
 @pytest.mark.asyncio

@@ -37,7 +37,10 @@ traceability APIs. Select 1–24 exact current claim IDs explicitly; association
 with the watch is caller-selected, not inferred equivalence. Recompute
 evidence-direction assessments at the respective graph cutoffs with default
 policy, compare exact claim/source/relation identity, and retain original
-notice and assessment references in the preview. Checked notice candidates
+notice and assessment references in the preview. If a prior graph contains
+claims absent from the current sample, preserve its assessment identity but
+omit it from V5 prior-impact calculation rather than invent a filtered report.
+Prior-only claims do not mean retracted. Checked notice candidates
 do not establish authenticated publisher actions or revised truth verdicts.
 No automatic graph mutation.
 
@@ -65,7 +68,8 @@ uses supplied permissible public data. External capture times do not prove
 historical local availability; local review time is explicit.
 
 `format_watch_digest_markdown(report)` renders a concise escaped preview;
-the JSON contains source evidence, references, counts, current evidence and
+including affected periods, provisional direction changes and escaped source
+references; the JSON contains source evidence, references, counts, current evidence and
 retained history. No verification of occurrence, truth, buying, demand,
 independence or delivery. Independent live/held-out acceptance and actual
 alert delivery remain separately gated.

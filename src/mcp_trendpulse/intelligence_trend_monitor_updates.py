@@ -79,7 +79,9 @@ def _trend_review(rule, snapshot, events):
                         and _digest([*key, int(s.value)]) in different for entry, s in eligible
                     ),
                 })
-            if not rows or len(eligible) != len(rows) or ref["value_id"] not in values:
+            overlapping = any(other != key and other[0] <= key[1] and other[1] >= key[0]
+                              for other in by_period)
+            if not rows or len(eligible) != len(rows) or ref["value_id"] not in values or overlapping:
                 unavailable.append(list(key))
         if changed:
             counts["revision_review_required"] += 1
@@ -112,7 +114,13 @@ def _news_projection(report, rule, now):
     receipts = report["source_receipts"]
     if not isinstance(receipts, list) or len(receipts) > 4:
         raise ValueError("News source receipt budget exceeded")
-    status = [{"source": x["source"], "status": x["status"]} for x in receipts]
+    status = []
+    for x in receipts:
+        if (not isinstance(x, dict) or x.get("source") not in
+                ("google_news_rss", "gdelt_articles", "gdelt_timeline", "nasa_rss")
+                or not isinstance(x.get("status"), str) or not 1 <= len(x["status"]) <= 80):
+            raise ValueError("Invalid news source receipt projection")
+        status.append({"source": x["source"], "status": x["status"]})
     # The reused V4 contract verifies article identities, candidate membership
     # and citation coverage, not external provider authentication.
     groups, articles = defaultdict(list), defaultdict(dict)
@@ -230,7 +238,10 @@ def _claim_updates(graph, previous, selected, changes, now):
                 "watch_claim_scope": "explicit_caller_selection_not_verified_equivalence",
             }, rights=["claim:" + sid for sid in rights]))
     # Re-run the checked-notice contract, not an untrusted summary of a ledger.
-    ledger = track_source_changes(graph, as_of=graph.as_of, changes=changes, previous_assessment=prior)
+    # V5's prior-assessment contract requires all prior claims to be present
+    # in the current graph. A narrower current sample is not a retraction.
+    prior_for_ledger = prior if set(old).issubset(new) else None
+    ledger = track_source_changes(graph, as_of=graph.as_of, changes=changes, previous_assessment=prior_for_ledger)
     _bounded(ledger)
     _public_projection(ledger)
     for notice in ledger["change_ledger"]:
@@ -240,6 +251,10 @@ def _claim_updates(graph, previous, selected, changes, now):
         refs = {notice["target_revision_id"], notice["notice_revision_id"]}
         if notice["successor_revision_id"]:
             refs.add(notice["successor_revision_id"])
+        for cid in affected:
+            refs.update(_claim_sources(graph, cid))
+            if cid in old:
+                refs.update(_claim_sources(previous, cid))
         updates.append(_item("claim_source_change_review", [notice["change_id"], affected], {
             "change": notice, "selected_affected_claim_ids": affected, "ledger_id": ledger["report_id"],
             "claim_status_rewritten": False,
@@ -247,6 +262,9 @@ def _claim_updates(graph, previous, selected, changes, now):
     return updates, {
         "graph_id": graph.graph_id, "assessment_id": current["report_id"], "change_ledger_id": ledger["report_id"],
         "prior_graph_id": previous.graph_id if previous else None, "selected_claim_ids": sorted(selected),
+        "prior_assessment_id": prior["report_id"] if prior else None,
+        "prior_assessment_used_for_notice_review": prior_for_ledger is not None,
+        "prior_only_claim_count": len(set(old)-set(new)), "prior_only_claims_mean_retracted": False,
         "semantic_verification": "not_performed", "source_authentication": "not_performed",
         "scope": "explicit_caller_selection",
     }
@@ -364,7 +382,28 @@ def format_watch_digest_markdown(report):
              "Pending: " + str(report["pending_update_count"]), "",
              "## Updates requiring review", ""]
     for item in report["updates"]:
-        lines.append("- " + _md(item["kind"]) + " — " + _md(item["update_id"]))
+        kind, details = item["kind"], item["details"]
+        lines.append("- " + _md(kind) + " — " + _md(item["update_id"]))
+        if kind == "trend_revision_review":
+            lines.append("  Original decision: " + _md(details["original_status"])
+                         + "; changed periods: " + _md(", ".join(
+                             p["period_start"] + ".." + p["period_end"] for p in details["changed_periods"])))
+        elif kind == "trend_local_trigger":
+            lines.append("  Historical trigger through " + _md(details["evidence_period_end"]))
+        elif kind == "claim_direction_review":
+            old = (details["previous"] or {}).get("direction_status", "not previously supplied")
+            lines.append("  Evidence direction only: " + _md(old) + " → "
+                         + _md(details["current"]["direction_status"]))
+        elif kind == "claim_source_change_review":
+            change = details["change"]
+            lines.append("  Declared notice: " + _md(change["change_type"]) + "; URL: " + _md(change["notice_url"]))
+        elif kind in ("news_report_revision_review", "news_event_candidate_update"):
+            members = [details["current"]] if kind == "news_report_revision_review" else details["members"]
+            for row in members[:3]:
+                lines.append("  Reported headline: " + _md(row["title"]) + "; URL: " + _md(row["url"])
+                             + "; scope: " + _md(", ".join(row["scope"])))
+            if len(members) > 3:
+                lines.append("  Additional candidate members in JSON: " + str(len(members)-3))
     if not report["updates"]:
         lines.append("No new update in supplied evidence; coverage may be incomplete.")
     if report["additional_pending_count"]:
