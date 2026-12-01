@@ -47,6 +47,9 @@ PROTOCOL = {
     "minimum_multilingual_language_pairs": MIN_LANGUAGE_PAIRS,
     "minimum_multilingual_languages": MIN_LANGUAGES,
     "labels_per_case": 2, "adjudication": "distinct_third_reviewer_on_disagreement",
+    "pair_tasks_minimum_distinct_source_items": 2,
+    "grouped_bootstrap": {"resamples": 2000, "seed": 20261201, "percentiles": [2.5, 97.5],
+                          "minimum_groups": 20, "minimum_defined_replicate_fraction": 0.95},
     "metrics": ["per_task_confusion_matrix", "per_task_macro_f1", "per_class_precision_recall_support",
                 "exact_accuracy", "abstention_and_missing_output_rates", "coverage_and_selective_accuracy",
                 "grouped_uncertainty_intervals", "difficult_case_strata", "critical_safety_error_counts"],
@@ -133,6 +136,9 @@ class BenchmarkCase(FrozenModel):
             raise ValueError("Multilingual event case requires two distinct language codes")
         if self.origin == "real_source_capture" and not self.evidence:
             raise ValueError("Real case requires captured source evidence")
+        if (self.origin == "real_source_capture" and self.task in ("duplicates", "multilingual_events")
+                and len({r.source_item_id for r in self.evidence}) < 2):
+            raise ValueError("Real pair task requires two distinct source items")
         if len({r.evidence_id for r in self.evidence}) != len(self.evidence):
             raise ValueError("Duplicate benchmark evidence receipt")
         if any(_stamp(r.captured_at) > _stamp(self.evidence_as_of) for r in self.evidence):
@@ -234,6 +240,9 @@ def _check_label(label, cases, frozen, cutoff):
         raise ValueError("Label time outside frozen manifest review interval")
     if not set(label.evidence_ids).issubset({r.evidence_id for r in case.evidence}):
         raise ValueError("Label references evidence outside frozen case")
+    if (case.origin == "real_source_capture" and case.task in ("duplicates", "multilingual_events")
+            and len({r.source_item_id for r in case.evidence if r.evidence_id in label.evidence_ids}) < 2):
+        raise ValueError("Pair label must reference both distinct source items")
     if any(_stamp(r.retention_until) <= _stamp(label.reviewed_at) for r in case.evidence
            if r.evidence_id in label.evidence_ids):
         raise ValueError("Label references evidence outside attested retention")
@@ -294,6 +303,11 @@ def audit_benchmark_manifest(*, cases, freeze, labels=(), adjudications=(), as_o
     receipts = [x.signed_receipt_sha256 for x in (*clean, *resolutions)]
     if len(set(receipts)) != len(receipts):
         raise ValueError("Duplicate signed label or adjudication receipt")
+    receipt_reviewers = defaultdict(set)
+    for item in (*clean, *resolutions):
+        receipt_reviewers[item.independence_attestation_sha256].add(item.reviewer_id)
+    if any(len(ids) > 1 for ids in receipt_reviewers.values()) or set(receipts).intersection(receipt_reviewers):
+        raise ValueError("Independence attestation receipt identity conflict")
     for item in clean:
         _check_label(item, case_map, frozen, cutoff)
         by_case[item.case_id].append(item)

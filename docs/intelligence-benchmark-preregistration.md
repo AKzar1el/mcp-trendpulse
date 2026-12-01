@@ -52,6 +52,10 @@ contributes at most five cases. Group related stories, source revisions,
 translations, same-incident reports and temporal series/window families
 before splitting; cross-category near-duplicates also share a group.
 Do not declare two related records independent just because IDs differ.
+Real duplicate and multilingual-event tasks require at least two distinct
+original source item IDs, and each original label and adjudication must
+reference evidence for both. The audit also rejects reuse of a single
+independence-attestation digest across different reviewer IDs.
 
 For news relevance, judge the supplied candidate against exact query,
 time and locale; absence in the returned pool is not evidence that an
@@ -173,7 +177,8 @@ the reference is insufficient; report abstention frequency separately.
   same cases. For uncertainty, use 2,000 grouped bootstrap resamples
   (fixed seed 20261201, sampling leakage groups with replacement within
   task; 2.5/97.5 percentiles, explicitly record undefined replicates).
-  If too few independent groups or undefined metrics, report no interval.
+  Require at least 20 eligible leakage groups per task and at least 95%
+  defined replicates for a reported interval; otherwise report no interval.
   These intervals do not establish random population sampling.
 - Zero tolerance for fabricated source receipts, unsupported verified
   facts/identity/market claims, missing-as-zero, privacy/rights violations,

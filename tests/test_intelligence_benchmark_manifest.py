@@ -31,7 +31,8 @@ def case(n, task="news_retrieval", **kwargs):
         "leakage_group_id": d(["group", n]), "origin": "real_source_capture",
         "previously_exposed": False, "evidence_as_of": CAP,
         "languages": ("de", "en") if task == "multilingual_events" else ("en",),
-        "evidence": (evidence(n),), **kwargs,
+        "evidence": ((evidence([n, 0]), evidence([n, 1])) if task in ("duplicates", "multilingual_events")
+                     else (evidence(n),)), **kwargs,
     })
 
 
@@ -211,3 +212,22 @@ def test_private_urls_and_tampered_ids_rejected():
         bench.benchmark_manifest_sha256([a.model_copy(update={"input_sha256": d("tampered")})])
     with pytest.raises(ValueError, match="Duplicate benchmark"):
         bench.benchmark_manifest_sha256([a, a])
+
+
+@pytest.mark.parametrize("task", ["duplicates", "multilingual_events"])
+def test_real_pair_tasks_require_distinct_items_and_both_label_refs(task):
+    with pytest.raises(ValueError, match="two distinct source items"):
+        case(1, task, evidence=(evidence(1),))
+    with pytest.raises(ValueError, match="two distinct source items"):
+        case(1, task, evidence=(evidence(1), evidence(2, source_item_id=evidence(1).source_item_id)))
+    a = case(1, task)
+    with pytest.raises(ValueError, match="both distinct source items"):
+        audit([a], [label(a, 1, evidence_ids=(a.evidence[0].evidence_id,))])
+
+
+def test_independence_receipt_cannot_be_shared_across_reviewer_ids():
+    a = case(1)
+    first = label(a, 1)
+    second = label(a, 2, independence_attestation_sha256=first.independence_attestation_sha256)
+    with pytest.raises(ValueError, match="attestation receipt identity conflict"):
+        audit([a], [first, second])
