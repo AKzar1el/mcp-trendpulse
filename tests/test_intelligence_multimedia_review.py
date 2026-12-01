@@ -60,6 +60,8 @@ def test_deterministic_exact_scope_comparison_and_escaped_original_links():
     text = media.format_multimedia_review_markdown(r)
     assert "Original source references" in text and "not authentication" in text
     assert "![" not in text and "<img" not in text
+    assert a.observation_id[:12] in text and b.observation_id[:12] in text
+    assert r["groups"][0]["scope_id"][:12] in text
 
 
 def test_identical_metadata_is_not_media_authentication():
@@ -152,6 +154,7 @@ def test_exact_url_pairs_not_cross_source_identity_even_with_same_hash():
     "https://cdn.example.org/file.png#secret", "https://cdn.example.org/%2540/file.png",
     "https://cdn.example.org/private%2fperson%40example.org.png",
     "https://cdn.example.org/%0Afile.png", "https://web.archive.org/web/20261128120000id_/"+ASSET,
+    "https://cdn.example.org/%E2%80%AEfile.png", "https://cdn.example.org/%FFfile.png",
 ])
 def test_private_or_ambiguous_original_references_rejected(url):
     with pytest.raises(ValueError):
@@ -213,3 +216,21 @@ def test_comparison_cap_prioritizes_differences_without_silent_omission(monkeypa
     assert r["comparison_count"] == 6 and r["comparisons_omitted"] == 5
     assert r["comparison_status_counts"] == {"metadata_differs": 3, "metadata_fields_agree": 3}
     assert r["comparisons"][0]["status"] == "metadata_differs"
+
+
+def test_archived_asset_digest_permission_and_distinct_capture_dates():
+    value = metadata(declared_asset_sha256="d"*64, digest_basis="caller_attested_complete_asset_bytes")
+    with pytest.raises(ValueError, match="hash permission"):
+        archive(value=value)
+    prior = archive(value=value, permission=HASH_RIGHTS)
+    current = observation(value=value, permission=HASH_RIGHTS,
+                          reported_publication_at="2026-11-26T12:00:00Z")
+    r = review([current], [prior])
+    assert r["comparisons"][0]["status"] == "declared_hash_agrees"
+    refs = [r["comparisons"][0][k] for k in ("left", "right")]
+    archived = next(x for x in refs if x["archive_locator_capture_at"] is not None)
+    assert archived["archive_locator_capture_at"] == "2026-11-28T12:00:00+00:00"
+    assert archived["metadata_reported_at"] == "2026-11-30T12:00:00+00:00"
+    assert r["observations"][0]["reported_publication_at"] == "2026-11-26T12:00:00+00:00"
+    assert not r["event_occurrence_verified"] and not r["archival_capture_verified"]
+    assert prior.archive_observation_id[:12] in media.format_multimedia_review_markdown(r)

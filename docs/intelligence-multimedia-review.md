@@ -83,7 +83,8 @@ per observation, including archive records. No verified license, anonymity,
 source authentication, historical availability, or permission to redistribute.
 Only HTTPS query-free public citations are supported, including the narrower
 archive shape above; credential-bearing, private, query-bearing, double
-encoded and ambiguous references are rejected rather than guessed. Recognizable
+encoded and ambiguous references (including malformed UTF-8 and encoded
+control/format characters) are rejected rather than guessed. Recognizable
 secret/contact screening is not comprehensive DLP. Callers must exclude
 private or personal data, location or identifying path components, and
 ensure lawful rights for report use. No automatic persistence; any caller
@@ -96,6 +97,8 @@ voiceprints, biometric templates or perceptual matching. Unsupported URLs
 content inspection, cryptographic signature/C2PA verification, reverse
 image search and authenticity/deepfake determinations are out of scope.
 No biometric identification, no claim or event verdict and no paid inference.
-The Markdown preview presents escaped source references, not embedded media.
+The Markdown preview presents escaped source references, abbreviated scope
+and observation IDs, and comparison status, not embedded media. Full IDs
+and original metadata remain in the JSON.
 Independent real-world acceptance, provider rights and release gates remain
 open; this module establishes deterministic metadata review mechanics only.

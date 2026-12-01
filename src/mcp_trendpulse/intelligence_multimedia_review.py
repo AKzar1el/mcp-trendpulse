@@ -6,6 +6,7 @@ content authenticity checks, inference, persistent storage or tool registry.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from itertools import combinations
@@ -41,10 +42,13 @@ _PRIORITY = {
 def _public_metadata_url(value):
     """Narrow query-free citation policy, not an egress authorization."""
     _url(value)
-    decoded = unquote(value)
+    try:
+        decoded = unquote(value, errors="strict")
+    except UnicodeDecodeError:
+        raise ValueError("Invalid UTF-8 metadata citation encoding") from None
     if (len(value) > 1024 or not value.isascii() or "?" in decoded or "#" in decoded
             or "@" in decoded or "\\" in decoded or "%" in decoded
-            or any(ord(ch) < 32 or ord(ch) == 127 for ch in decoded)):
+            or any(unicodedata.category(ch) in {"Cc", "Cf", "Cs"} for ch in decoded)):
         raise ValueError("Expected bounded public query-free metadata citation")
     _public_projection(value)
     return value
@@ -327,19 +331,29 @@ def review_multimedia_metadata(*, observations, archive_observations=(), as_of, 
 
 def format_multimedia_review_markdown(report):
     """Escaped original-source and archive references, never media embeds."""
+    _bounded(report, MAX_REPORT_BYTES)
+    _public_projection(report)
     _fingerprint(report, METHOD, "report_id")
     lines = ["# Multimedia metadata review (not authentication)", "", "Status: " + _md(report["status"]),
              "As of: " + _md(report["as_of"]), "", "## Original source references", ""]
     for group in report["groups"]:
-        lines.append("- Source: " + _md(group["original_source_url"]) + "; asset: " + _md(group["asset_url"]))
+        lines.append("- Scope " + _md(group["scope_id"][:12]) + ": " + _md(group["original_source_url"])
+                     + "; asset: " + _md(group["asset_url"]))
+    lines.extend(["", "## Supplied metadata observations", ""])
+    for row in report["observations"]:
+        lines.append("- " + _md(row["observation_id"][:12]) + " — " + _md(row["metadata_basis"])
+                     + "; captured: " + _md(row["captured_at"]) + "; MIME: " + _md(row["metadata"]["mime_type"]))
     lines.extend(["", "## Supplied archive outcomes", ""])
     for row in report["archive_observations"]:
-        lines.append("- " + _md(row["target_kind"]) + ": " + _md(row["status"])
+        lines.append("- " + _md(row["archive_observation_id"][:12]) + " — "
+                     + _md(row["target_kind"]) + ": " + _md(row["status"])
                      + ("; locator: " + _md(row["archive_url"]) if row["archive_url"] else ""))
     lines.extend(["", "## Representation comparisons", ""])
     for row in report["comparisons"]:
         fields = ", ".join(x["field"] for x in row["field_differences"])
-        lines.append("- " + _md(row["status"]) + ("; differing fields: " + _md(fields) if fields else ""))
+        lines.append("- Scope " + _md(row["scope_id"][:12]) + " — " + _md(row["left"]["observation_id"][:12])
+                     + " vs " + _md(row["right"]["observation_id"][:12]) + ": " + _md(row["status"])
+                     + ("; differing fields: " + _md(fields) if fields else ""))
     if report["comparisons_omitted"]:
         lines.append("Additional comparisons omitted: " + str(report["comparisons_omitted"]))
     lines.extend(["", "## Limitations", ""])
