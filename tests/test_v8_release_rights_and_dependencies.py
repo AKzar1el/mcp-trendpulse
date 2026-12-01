@@ -1,7 +1,7 @@
 """V8.03 coverage and offline manifest checks; not rights certification."""
 import json
 import runpy
-from email.message import Message
+from email.parser import Parser
 from pathlib import Path
 from typing import get_args, get_type_hints
 
@@ -68,20 +68,22 @@ def test_both_repository_locks_parse_and_preserve_archive_identity():
 
 class Distribution:
     def __init__(self, n="demo", v="1.0", license_expression="MIT", legacy=None):
-        self.metadata = Message()
-        self.metadata["Name"] = n
-        self.metadata["Version"] = v
+        fields = [f"Name: {n}", f"Version: {v}"]
         if license_expression is not None:
-            self.metadata["License-Expression"] = license_expression
+            fields.append("License-Expression: " + license_expression)
         if legacy:
-            self.metadata["License"] = legacy
-        self.metadata["Requires-Dist"] = "other>=1"
-        self.metadata["License-File"] = "licenses/LICENSE"
+            # Distribution METADATA uses RFC-style folded fields. Construct
+            # actual valid continuation lines rather than asking Message to
+            # serialize an invalid header containing an unindented newline.
+            fields.append("License: " + legacy.replace("\n", "\n "))
+        fields.extend(("Requires-Dist: other>=1", "License-File: licenses/LICENSE"))
+        self.raw = "\n".join(fields) + "\n\n"
+        self.metadata = Parser().parsestr(self.raw)
         self.files = ["demo-1.0.dist-info/licenses/LICENSE", "private/config.json"]
 
     def read_text(self, filename):
         assert filename == "METADATA"
-        return self.metadata.as_string()
+        return self.raw
 
 
 def test_installed_metadata_receipt_and_mismatch_not_artifact_verification():
