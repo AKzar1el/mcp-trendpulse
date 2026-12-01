@@ -146,7 +146,7 @@ def _evidence(rule, snapshot, now):
     result = {
         "status": "no_retained_target_history", "evidence_period_end": None, "evidence_id": None,
         "record_ids": [], "baseline_mean": None, "current_mean": None, "growth_pct": None,
-        "entry_met": None, "exit_met": None,
+        "entry_met": None, "exit_met": None, "window_refs": [],
     }
     if not rows:
         return result
@@ -189,6 +189,11 @@ def _evidence(rule, snapshot, now):
     if (date.fromisoformat(now[:10]) - date.fromisoformat(result["evidence_period_end"])).days > rule.max_age_days:
         result["status"] = "stale_evidence"
         return result
+    result["window_refs"] = [
+        {"period_start": s.period.start_date.isoformat(), "period_end": s.period.end_date.isoformat(),
+         "value_id": _digest([s.period.start_date.isoformat(), s.period.end_date.isoformat(), v])}
+        for s, v in zip(distinct, values)
+    ]
     before, after = _window_means(values, rule.window, average=lambda xs: Fraction(sum(xs), len(xs)))
     result.update(baseline_mean=float(before), current_mean=float(after))
     if before == 0:
@@ -238,6 +243,46 @@ def _decision(rule, state, evidence, now):
                     status = "below_threshold"
     next_state.update(last_input_id=signature, last_status=status, last_recorded_at=now)
     return status, next_state, True
+
+
+def _event_clock(conn, rule_id, now):
+    latest = conn.execute("SELECT MAX(recorded_at) FROM monitor_events WHERE rule_id=?", (rule_id,)).fetchone()[0]
+    if latest is not None and latest > now:
+        raise ValueError("Monitor clock moved backward")
+
+
+def _reserve_event(conn, rule_id, now):
+    if conn.execute("SELECT COUNT(*) FROM monitor_events").fetchone()[0] >= MAX_EVENTS:
+        raise ValueError("Monitor event capacity exceeded; explicitly prune or delete")
+    count = conn.execute(
+        "SELECT COUNT(*) FROM monitor_events WHERE rule_id=? AND substr(recorded_at,1,10)=?",
+        (rule_id, now[:10]),
+    ).fetchone()[0]
+    if count >= MAX_EVENTS_PER_RULE_DAY:
+        raise ValueError("Monitor daily recorded evaluation budget exceeded")
+
+
+def _insert_event(conn, event):
+    event["event_id"] = _digest(event)
+    raw, sha = _encode(event)
+    conn.execute("INSERT INTO monitor_events VALUES (?,?,?,?,?)",
+                 (event["event_id"], event["rule_id"], event["recorded_at"], raw, sha))
+
+
+def _read_events(conn, rule_id, limit):
+    rows = conn.execute(
+        "SELECT event_id,recorded_at,body,sha FROM monitor_events WHERE rule_id=? "
+        "ORDER BY recorded_at DESC,rowid DESC LIMIT ?", (rule_id, limit),
+    ).fetchall()
+    result = []
+    for event_id, recorded_at, raw, sha in rows:
+        event = _decode(raw, sha)
+        if (event["event_id"] != event_id or event["recorded_at"] != recorded_at
+                or event["rule_id"] != rule_id
+                or _digest({k: v for k, v in event.items() if k != "event_id"}) != event_id):
+            raise ValueError("Monitor event identity mismatch")
+        result.append(event)
+    return result
 
 
 class PersistentWatchStore:
@@ -307,31 +352,23 @@ class PersistentWatchStore:
                 raise ValueError("Monitor metadata expired; explicitly prune or delete")
             if now < body["created_at"] or (state["last_recorded_at"] and now < state["last_recorded_at"]):
                 raise ValueError("Monitor clock moved backward")
+            _event_clock(conn, rule_id, now)
             snapshot = export_trend_history(path=history_path, as_of=now, source_id=rule.source_id)
             evidence = _evidence(rule, snapshot, now)
             status, new_state, changed = _decision(rule, state, evidence, now)
             event = None
             if record and changed:
-                if conn.execute("SELECT COUNT(*) FROM monitor_events").fetchone()[0] >= MAX_EVENTS:
-                    raise ValueError("Monitor event capacity exceeded; explicitly prune or delete")
-                count = conn.execute(
-                    "SELECT COUNT(*) FROM monitor_events WHERE rule_id=? AND substr(recorded_at,1,10)=?",
-                    (rule_id, now[:10]),
-                ).fetchone()[0]
-                if count >= MAX_EVENTS_PER_RULE_DAY:
-                    raise ValueError("Monitor daily recorded evaluation budget exceeded")
+                _reserve_event(conn, rule_id, now)
                 event = {
                     "rule_id": rule_id, "rule_created_at": body["created_at"], "recorded_at": now,
                     "status": status, "prior_status": state["last_status"],
                     "prior_phase": state["phase"], "phase": new_state["phase"],
                     "evidence_period_end": evidence["evidence_period_end"], "evidence_id": evidence["evidence_id"],
                     "input_id": new_state["last_input_id"], "history_snapshot_id": snapshot["snapshot_id"],
+                    "event_kind": "trend_evaluation", "window_refs": evidence["window_refs"],
                     "outbound_sent": False,
                 }
-                event["event_id"] = _digest(event)
-                raw, sha = _encode(event)
-                conn.execute("INSERT INTO monitor_events VALUES (?,?,?,?,?)",
-                             (event["event_id"], rule_id, now, raw, sha))
+                _insert_event(conn, event)
                 body["state"] = new_state
                 raw, sha = _encode(body)
                 conn.execute("UPDATE monitor_rules SET body=?,sha=? WHERE rule_id=?", (raw, sha, rule_id))
@@ -362,19 +399,7 @@ class PersistentWatchStore:
             body, _ = _load(conn, rule_id)
             if _current() >= body["expires_at"]:
                 raise ValueError("Monitor metadata expired; explicitly prune or delete")
-            rows = conn.execute(
-                "SELECT event_id,recorded_at,body,sha FROM monitor_events WHERE rule_id=? "
-                "ORDER BY recorded_at DESC,rowid DESC LIMIT ?", (rule_id, limit),
-            ).fetchall()
-            result = []
-            for event_id, recorded_at, raw, sha in rows:
-                event = _decode(raw, sha)
-                if (event["event_id"] != event_id or event["recorded_at"] != recorded_at
-                        or event["rule_id"] != rule_id
-                        or _digest({k: v for k, v in event.items() if k != "event_id"}) != event_id):
-                    raise ValueError("Monitor event identity mismatch")
-                result.append(event)
-            return result
+            return _read_events(conn, rule_id, limit)
 
     @staticmethod
     def _delete(conn, rule_id):
