@@ -13,8 +13,9 @@ import importlib.metadata as metadata
 import json
 import re
 import sys
+import sysconfig
 import tomllib
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -144,6 +145,35 @@ def installed_inventory(distributions, lock):
             "packages": rows}
 
 
+def installed_site_distributions():
+    """Only physical install metadata, not editable checkout egg-info.
+
+    A source checkout can expose extra distribution metadata via its .pth
+    file. Inventory the interpreter's actual purelib/platlib directories;
+    separately report all visible duplicate names and version conflicts.
+    Do not silently deduplicate genuinely distinct installed packages.
+    """
+    dirs = {str(Path(sysconfig.get_path(k)).resolve()) for k in ("purelib", "platlib")}
+    return metadata.distributions(path=sorted(dirs))
+
+
+def visible_metadata_summary(distributions):
+    counts, versions = Counter(), defaultdict(set)
+    for i, dist in enumerate(distributions):
+        if i >= MAX_PACKAGES:
+            raise ValueError("Visible distribution metadata count exceeds limit")
+        n, v = name(dist.metadata["Name"]), version(dist.metadata["Version"])
+        counts[n] += 1
+        versions[n].add(v)
+    return {
+        "visible_metadata_entry_count": sum(counts.values()),
+        "duplicate_visible_names": sorted(n for n, count in counts.items() if count > 1),
+        "conflicting_visible_version_names": sorted(n for n, values in versions.items() if len(values) > 1),
+        "inventory_scope": "interpreter_purelib_and_platlib_only",
+        "source_tree_metadata_not_counted_as_installed": True,
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("locked-dev", "wheel-smoke", "desktop", "lock-only"), required=True)
@@ -153,13 +183,15 @@ def main(argv=None):
         "desktop": lock_inventory(ROOT/"desktop"/"uv.lock", ROOT/"desktop"/"pyproject.toml"),
     }
     installed = (None if args.mode == "lock-only" else
-                 installed_inventory(metadata.distributions(), locks["desktop" if args.mode == "desktop" else "root"]))
+                 installed_inventory(installed_site_distributions(), locks["desktop" if args.mode == "desktop" else "root"]))
+    visible = None if installed is None else visible_metadata_summary(metadata.distributions())
     summary = {
         "schema_version": 1, "mode": args.mode, "python_version": ".".join(map(str, sys.version_info[:3])),
         "locks": {k: {**{a: b for a, b in v.items() if a != "packages"},
                       "package_inventory_sha256": digest(v["packages"])} for k, v in locks.items()},
         "installed": ({**{k: v for k, v in installed.items() if k != "packages"},
                        "package_inventory_sha256": digest(installed["packages"])} if installed is not None else None),
+        "visible_metadata": visible,
         "artifact_hash_verified": False, "license_compatibility_verified": False,
         "security_advisory_scan_performed": False, "release_approved": False,
     }
@@ -173,7 +205,8 @@ def main(argv=None):
     print("DEPENDENCY_MANIFEST_SUMMARY "+json.dumps(summary, sort_keys=True, ensure_ascii=True))
     # Wheel smoke intentionally resolves outside the lock. Report mismatches,
     # never silently count that resolution as the locked runtime.
-    if args.mode == "locked-dev" and (not installed["package_count"] or installed["name_version_mismatch_count"]):
+    if args.mode == "locked-dev" and (not installed["package_count"] or installed["name_version_mismatch_count"]
+                                      or visible["conflicting_visible_version_names"]):
         return 1
     return 0
 

@@ -113,3 +113,26 @@ def test_local_source_without_hashes_not_confused_with_registry():
     project = next(x for x in result["packages"] if x["name"] == "mcp-trendpulse")
     assert project["source_kind"] == "editable"
     assert project["archive_count"] == 0
+
+
+def test_visible_metadata_duplicate_names_and_conflicting_versions_are_explicit():
+    result = SCRIPT["visible_metadata_summary"]([
+        Distribution("demo", "1.0"), Distribution("Demo", "1.0"),
+        Distribution("other", "2.0"), Distribution("other", "3.0"),
+    ])
+    assert result["visible_metadata_entry_count"] == 4
+    assert result["duplicate_visible_names"] == ["demo", "other"]
+    assert result["conflicting_visible_version_names"] == ["other"]
+    assert result["source_tree_metadata_not_counted_as_installed"]
+
+
+def test_install_scope_deduplicates_interpreter_library_paths(monkeypatch, tmp_path):
+    module = SCRIPT["installed_site_distributions"].__globals__
+    seen = []
+    monkeypatch.setattr(module["sysconfig"], "get_path", lambda key: str(tmp_path))
+    def discover(*, path):
+        seen.extend(path)
+        return [Distribution()]
+    monkeypatch.setattr(module["metadata"], "distributions", discover)
+    assert len(SCRIPT["installed_site_distributions"]()) == 1
+    assert seen == [str(tmp_path.resolve())]
