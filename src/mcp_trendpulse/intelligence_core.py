@@ -211,6 +211,16 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+# Keep maintenance validation tied to the exact existing legacy schema.
+# These statements do not migrate or change any request-cache table.
+_BUDGET_CACHE_SCHEMA = {
+    "cache": "CREATE TABLE IF NOT EXISTS cache (id TEXT PRIMARY KEY, until REAL NOT NULL, body TEXT NOT NULL)",
+    "budget": ("CREATE TABLE IF NOT EXISTS budget (source TEXT NOT NULL, day TEXT NOT NULL, "
+               "used INTEGER NOT NULL, PRIMARY KEY(source, day))"),
+    "cooldown": "CREATE TABLE IF NOT EXISTS cooldown (source TEXT PRIMARY KEY, until REAL NOT NULL)",
+}
+
+
 class BudgetCache:
     """Per-source UTC-day request budget with durable cache and SQLite locking."""
 
@@ -226,9 +236,8 @@ class BudgetCache:
         if self.db.is_symlink():
             raise IntelligenceError("Cache database may not be a symlink")
         with closing(self._connect()) as conn, conn:
-            conn.execute("CREATE TABLE IF NOT EXISTS cache (id TEXT PRIMARY KEY, until REAL NOT NULL, body TEXT NOT NULL)")
-            conn.execute("CREATE TABLE IF NOT EXISTS budget (source TEXT NOT NULL, day TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY(source, day))")
-            conn.execute("CREATE TABLE IF NOT EXISTS cooldown (source TEXT PRIMARY KEY, until REAL NOT NULL)")
+            for statement in _BUDGET_CACHE_SCHEMA.values():
+                conn.execute(statement)
 
     def _connect(self):
         return sqlite3.connect(str(self.db), timeout=5, isolation_level=None)
