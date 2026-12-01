@@ -211,7 +211,8 @@ def _assemble(news, composed, caller, discovery):
         "news_status": news["status"],
         "news": news,
         "graph": graph.model_dump(mode="json"),
-        "extraction": {k: v for k, v in extraction.items() if k != "graph"},
+        # Preserve the complete V5.02 receipt so its fingerprint is replayable.
+        "extraction": extraction,
         "lineage": lineage, "assessment": assessment, "source_changes": revision,
         "discovery": discovery, "source_citations": citations,
         "claim_table": _claim_table(graph, news, assessment, revision, citations, discovery),
@@ -320,13 +321,21 @@ def format_claim_investigation_markdown(report):
         lines.append("- " + _md(receipt["source"]) + ": " + _md(receipt["status"])
                      + (" (" + _md(receipt["reason"]) + ")" if receipt["reason"] else ""))
     lines.extend(["", "## Claims and evidence direction", "",
-                  "| Reported proposition | Direction (annotation only) | Origin | Supports | Contradicts | Missing evidence / review |",
+                  "| Claim decomposition (unverified) | Direction (annotation only) | Origin | Supports | Contradicts | Missing evidence / review |",
                   "| --- | --- | --- | --- | --- | --- |"])
     for row in report["claim_table"]:
         parts = row["claim_parts"]
         text = " ".join(parts[k] for k in ("subject", "predicate", "object"))
+        scope = parts["scope"]
+        labels = ["polarity: " + parts["polarity"], "modality: " + parts["modality"],
+                  "attribution: " + (parts["attribution"] or "not supplied")]
+        for key in ("geography", "period_start", "period_end"):
+            if scope[key] is not None:
+                labels.append(key.replace("_", " ") + ": " + scope[key])
+        if scope["qualifiers"]:
+            labels.append("qualifiers: " + ", ".join(scope["qualifiers"]))
         lines.append("| " + " | ".join(_md(x) for x in (
-            text + " (" + parts["modality"] + ")",
+            text + " (" + "; ".join(labels) + ")",
             row["evidence_direction_status"], row["origin_citation_id"],
             ", ".join(row["supporting_citation_ids"]) or "none",
             ", ".join(row["contradicting_citation_ids"]) or "none",

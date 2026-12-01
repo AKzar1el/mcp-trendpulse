@@ -11,7 +11,7 @@ from mcp_trendpulse.claim_intelligence_changes import SourceChange
 from mcp_trendpulse.claim_intelligence_discover import RecordQuery
 from mcp_trendpulse.claim_intelligence_extract import extract_observation_claims
 from mcp_trendpulse.claim_intelligence_graph import (
-    ClaimEvidenceGraph, EvidenceAnchor, EvidenceRelation, SourceRevision, build_claim_graph,
+    AtomicClaim, ClaimEvidenceGraph, ClaimScope, EvidenceAnchor, EvidenceRelation, SourceRevision, build_claim_graph,
 )
 from mcp_trendpulse.claim_intelligence_lineage import LineageLink
 from mcp_trendpulse.news_intelligence_schema import _digest, parse_news_capture
@@ -241,3 +241,26 @@ async def test_sensitive_inputs_fail_closed_and_markdown_does_not_activate_sourc
     result["query"] = "changed"
     with pytest.raises(ValueError, match="fingerprint mismatch"):
         integrated.format_claim_investigation_markdown(result)
+
+
+@pytest.mark.asyncio
+async def test_full_extraction_receipt_and_markdown_preserve_polarity_attribution_scope():
+    s, a, body = document("denial", "Acme denies producing 100 units.")
+    c = AtomicClaim(subject="Acme", predicate="produced", object="100 units",
+                    polarity="negated", modality="allegation", attribution="Example reporter",
+                    scope=ClaimScope(geography="Example region", period_start="2026-01-01",
+                                     qualifiers=("preliminary",)), origin_evidence_id=a.evidence_id)
+    g = build_claim_graph(as_of=CUT, sources=[s], evidence=[a], claims=[c],
+                          document_texts={s.source_revision_id: body})
+    r = await integrated.investigate_claims(
+        "production", news_sources=(), imported_batches=[batch("Acme sold 200 units")],
+        caller_graph=g, document_texts={s.source_revision_id: body},
+    )
+    extraction = r["extraction"]
+    assert extraction["report_id"] == _digest({k: v for k, v in extraction.items() if k != "report_id"})
+    assert len(extraction["graph"]["claims"]) == 1
+    assert len(r["graph"]["claims"]) == 2
+    markdown = integrated.format_claim_investigation_markdown(r)
+    assert "polarity: negated" in markdown and "attribution: Example reporter" in markdown
+    assert "geography: Example region" in markdown and "qualifiers: preliminary" in markdown
+
