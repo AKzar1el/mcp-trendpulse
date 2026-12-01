@@ -182,3 +182,19 @@ def test_source_scope_is_not_pooled_and_no_coverage_claim():
     assert row["country"] == "SI" and row["linked_source_receipts"] == []
     h = next(x for x in row["alternative_hypotheses"] if x["hypothesis"] == "sampling_coverage_or_measurement_change")
     assert h["status"] == "not_assessed" and not h["counterindications"][0]["provider_coverage_verified"]
+
+
+@pytest.mark.asyncio
+async def test_timing_summary_covers_matches_outside_preview(monkeypatch):
+    from mcp_trendpulse import intelligence_trend_explain as module
+
+    n = await nr(("Python announces release", "2026-11-20T09:00:00Z"),
+                 ("Python release draws coverage", "2026-11-22T09:00:00Z"))
+    monkeypatch.setattr(module, "MAX_NEWS_LINKS", 1)
+    row = explain(n=n)["explanations"][0]
+    assert len(row["news_links"]) == 1
+    assert row["news_link_counts"]["links_omitted"] == 1
+    totals = row["news_link_counts"]["all_matching_timestamp_record_counts"]["publication_timing"]
+    assert totals == {"before_period": 1, "within_period": 0, "after_period": 1}
+    assert [h["status"] for h in row["alternative_hypotheses"][:2]] == ["temporal_context_only"]*2
+

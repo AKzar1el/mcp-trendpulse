@@ -171,7 +171,16 @@ def _links(observations, term, start, end, window):
         })
     # Timed records first, then stable source identity; not causal ranking.
     linked.sort(key=lambda x: (not x["reported_timing_available"], x["observation_id"]))
+    counts_by_basis = {}
+    for field in ("publication_timing", "provider_seen_timing"):
+        counts_by_basis[field] = {
+            relation: sum(1 for row in linked if row[field] is not None
+                          and row[field]["within_selected_calendar_window"]
+                          and row[field]["date_relation"] == relation)
+            for relation in ("before_period", "within_period", "after_period")
+        }
     return linked[:MAX_NEWS_LINKS], {
+        "all_matching_timestamp_record_counts": counts_by_basis,
         "matching_records_in_window_or_undated": len(linked),
         "undated_lexical_matches": undated, "outside_window_lexical_matches": outside,
         "links_omitted": max(0, len(linked)-MAX_NEWS_LINKS),
@@ -184,7 +193,7 @@ def _hypothesis(code, state, for_items, against, unknown, checks):
             "required_checks": checks, "causal_verdict": None}
 
 
-def _alternatives(analysis, links, receipts, metric):
+def _alternatives(analysis, links, counts, receipts, metric):
     earlier, later, overlap = [], [], []
     for link in links:
         for field in ("publication_timing", "provider_seen_timing"):
@@ -196,19 +205,24 @@ def _alternatives(analysis, links, receipts, metric):
             target = earlier if timing["date_relation"] == "before_period" else (
                 later if timing["date_relation"] == "after_period" else overlap)
             target.append(row)
+    totals = counts["all_matching_timestamp_record_counts"]
+    has_before_or_overlap = any(x["before_period"] or x["within_period"] for x in totals.values())
+    has_after_or_overlap = any(x["after_period"] or x["within_period"] for x in totals.values())
+    preview_note = "Observation references use a bounded preview; all matching timestamp record counts are reported separately."
     result = [
         _hypothesis("event_related_attention_or_activity",
-                    "temporal_context_only" if earlier or overlap else "insufficient_evidence",
+                    "temporal_context_only" if has_before_or_overlap else "insufficient_evidence",
                     earlier + overlap, later,
                     ["No verified event occurrence or exposure time; later reporting may describe an earlier event.",
-                     "Lexical matches, source country and source language do not establish matched entity or market exposure."],
+                     "Lexical matches, source country and source language do not establish matched entity or market exposure.",
+                     preview_note],
                     ["Verify primary event records and exact occurrence/exposure time.",
                      "Establish entity, audience, geographic scope and independent evidence."]),
         _hypothesis("reporting_response_or_common_external_driver",
-                    "temporal_context_only" if later or overlap else "not_assessed",
+                    "temporal_context_only" if has_after_or_overlap else "not_assessed",
                     later + overlap, [],
                     ["Publication or provider-seen dates do not establish the direction of influence.",
-                     "A common external driver or reverse causality remains possible."],
+                     "A common external driver or reverse causality remains possible.", preview_note],
                     ["Check independent timelines, competing announcements and relevant control series."]),
     ]
     seasonal = analysis["seasonal_recurrence"]
@@ -313,7 +327,7 @@ def explain_trend_spikes(trend_report, *, as_of, news_report=None, window_days=7
             "original_signal_ids": view["signal_ids"], "candidate_details": details,
             "linked_source_receipts": sorted(_digest(r) for r in related),
             "news_links": matches, "news_link_counts": counts,
-            "alternative_hypotheses": _alternatives(view["analysis"], matches, related, series["metric_type"]),
+            "alternative_hypotheses": _alternatives(view["analysis"], matches, counts, related, series["metric_type"]),
             "status": "causal_explanation_abstained", "event_occurrence_verified": False,
             "historical_availability_verified": False, "causal_verdict": None,
         }
@@ -330,6 +344,9 @@ def explain_trend_spikes(trend_report, *, as_of, news_report=None, window_days=7
         "candidate_count_in_retained_comparison_preview": len(candidates),
         "explanations_omitted": max(0, len(candidates)-MAX_EXPLANATIONS),
         "comparison_change_candidates_omitted_all_directions": omitted_changes,
+        "comparison_cohort_views_omitted": sum(
+            series["cohort_views_omitted"] for series in (expected or {}).get("series", [])
+        ),
         "explanations": explanations,
         "source_receipts": sorted([{"receipt_id": _digest(r), **r} for r in receipts],
                                   key=lambda r: r["receipt_id"]),
@@ -339,6 +356,7 @@ def explain_trend_spikes(trend_report, *, as_of, news_report=None, window_days=7
         "limitations": [
             "Retrospective candidates require later observations; no real-time onset or historical availability is asserted.",
             "Only supplied source observations and retained comparison previews are examined; missing news is not negative evidence.",
+            "News timing counts cover all matching supplied records before preview truncation, not independent sources or events.",
             "Offsets are signed date-label differences, not exact event lead/lag; source period time zones may differ.",
             "Publication, provider-seen, capture and headline literal dates are not verified event or exposure time.",
             "Lexical matches and source metadata do not establish entity, geographic or audience relevance or independent corroboration.",
