@@ -72,11 +72,18 @@ before the freeze. Repeated participants and block effects limit inference.
   decisions; preserve start/end UTC and source-access receipt. Do not
   substitute backend latency. Record every scheduled slot including
   timeout, incomplete, unavailable, withdrawal or not started. Timeout
-  consumes the full frozen budget. No fabricated observations for missing
-  slots. Record participant usability and research utility (1 very poor,
+  consumes the full frozen budget. Check monotonic duration against UTC
+  start/end within a conservative two-second consistency tolerance; a
+  mismatch requires actual external investigation, not adjusted timings.
+  No timing attestation for a not-started slot. Preserve permitted partial
+  outputs for review and participant-reported safety issues even without an
+  output. Do not retain withdrawn answer content or ratings; withdrawal
+  timing/status may be retained only with appropriate permission. No
+  fabricated observations for missing slots. Record participant usability and research utility (1 very poor,
   2 poor, 3 adequate, 4 good, 5 very good), plus private qualitative
   comments with consent; the validator accepts only ratings, not comments.
-- For submitted outputs, independently prepare two identical blinded
+- For all retained outputs, including permitted incomplete or timed-out
+  answers, independently prepare two identical blinded
   answer packets (same task, output and rubric), removing arm branding
   and metadata without changing substantive evidence, omissions or
   caveats. Preserve original output and blinded packet commitments.
@@ -100,7 +107,9 @@ before the freeze. Repeated participants and block effects limit inference.
 ## Measures and limits
 
 A receipt-supported full answer requires two matching complete accuracy
-and caveat ratings, both evidence checks true and no critical issue.
+and caveat ratings, both evidence checks true and no participant or assessor
+critical issue flags. Failed trials never count as full answers even when
+partial output is retained and independently assessed.
 Report counts and fractions over every assigned slot. This is only
 structural interpretation of supplied ratings, not independent source
 verification. Report full workflow elapsed duration for those answers

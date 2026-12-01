@@ -6,6 +6,7 @@ review is performed or certified, no study is run, and no data is persisted.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from datetime import datetime
 from statistics import median
 from typing import Annotated, Literal
 
@@ -23,6 +24,7 @@ MAX_BLOCKS = 100
 MAX_BYTES = 8 * 1024 * 1024
 MIN_BLOCKS = 6
 MIN_DISTINCT_PARTICIPANTS = 6
+CLOCK_TOLERANCE_MS = 2000
 Arm = Literal["A", "B"]
 Rating = Annotated[int, Field(ge=1, le=5)]
 Score = Annotated[int, Field(ge=0, le=2)]
@@ -34,11 +36,13 @@ PROTOCOL = {
     "minimum_blocks": MIN_BLOCKS, "minimum_distinct_participants": MIN_DISTINCT_PARTICIPANTS,
     "required_task_categories": ["news_retrieval", "duplicates", "multilingual_events",
                                  "claim_direction", "temporal_trends", "source_outages"],
-    "maximum_blocks": MAX_BLOCKS, "assessors_per_submission": 2,
+    "maximum_blocks": MAX_BLOCKS, "assessors_per_retained_output": 2,
+    "clock_consistency_tolerance_ms": CLOCK_TOLERANCE_MS,
     "accuracy_and_caveat_scale": [0, 1, 2], "usability_and_utility_scale": [1, 2, 3, 4, 5],
     "verified_answer": "both_blinded_assessors_agree_full_accuracy_evidence_and_caveat",
     "time_budget_ms": {"minimum": 60_000, "maximum": 3_600_000},
     "primary_denominator": "all_frozen_trial_slots",
+    "partial_outputs": "retain_if_permitted_and_assess_for_accuracy_caveats_and_safety",
     "unverified_time": "null_observed_verified_time_and_full_task_budget_penalty",
     "metrics": ["verified_completion_rate", "successful_workflow_elapsed_ms",
                 "budget_penalized_elapsed_ms", "accuracy_and_caveat_rating_counts",
@@ -119,6 +123,9 @@ class StudyFreeze(FrozenModel):
     arm_a_configuration_sha256: Digest
     arm_b_configuration_sha256: Digest
     arm_mapping_commitment: Digest
+    evaluation_script_sha256: Digest
+    acceptance_thresholds_sha256: Digest
+    matched_environment_sha256: Digest
     development_and_benchmark_exposure_inventory_sha256: Digest
     private_custody_receipt_sha256: Digest
     independent_custodian_id: Digest
@@ -152,11 +159,12 @@ class TrialReceipt(FrozenModel):
     source_access_receipt_sha256: Digest | None = None
     usability: Rating | None = None
     research_utility: Rating | None = None
+    participant_critical_issues: tuple[CriticalIssue, ...] = Field(default=(), max_length=7)
     participant_signed_receipt_sha256: Digest
     independence_attestation_sha256: Digest
     human_participant_attested: Literal[True]
     independent_of_implementation_attested: Literal[True]
-    actual_workflow_timed_attested: Literal[True]
+    actual_workflow_timed_attested: bool
 
     @field_validator("started_at", "ended_at", "recorded_at")
     @classmethod
@@ -165,21 +173,31 @@ class TrialReceipt(FrozenModel):
 
     @model_validator(mode="after")
     def _check(self):
+        if tuple(sorted(set(self.participant_critical_issues))) != self.participant_critical_issues:
+            raise ValueError("Participant critical issue codes must be distinct and sorted")
         if self.status == "not_started":
             if any(x is not None for x in (self.started_at, self.ended_at, self.elapsed_ms,
                                            self.output_sha256, self.source_access_receipt_sha256,
                                            self.usability, self.research_utility)):
                 raise ValueError("Not-started trial cannot contain observations")
+            if self.actual_workflow_timed_attested or self.participant_critical_issues:
+                raise ValueError("Not-started trial cannot attest timing or observed issues")
         else:
             if any(x is None for x in (self.started_at, self.ended_at, self.elapsed_ms,
                                       self.source_access_receipt_sha256)):
                 raise ValueError("Started trial requires actual timing and source access receipt")
             if not _stamp(self.started_at) <= _stamp(self.ended_at) <= _stamp(self.recorded_at):
                 raise ValueError("Trial timestamps out of order")
-            if self.elapsed_ms == 0:
-                raise ValueError("Started trial requires positive measured duration")
-        if (self.status == "submitted") != (self.output_sha256 is not None):
-            raise ValueError("Only a submitted answer can supply an output commitment")
+            if self.elapsed_ms == 0 or not self.actual_workflow_timed_attested:
+                raise ValueError("Started trial requires positive attested measured duration")
+            wall_ms = (datetime.fromisoformat(self.ended_at)-datetime.fromisoformat(self.started_at)).total_seconds()*1000
+            if abs(wall_ms-self.elapsed_ms) > CLOCK_TOLERANCE_MS:
+                raise ValueError("Elapsed measurement conflicts with UTC trial timestamps")
+        if self.status == "submitted" and self.output_sha256 is None:
+            raise ValueError("Submitted answer requires an output commitment")
+        if self.status == "withdrawn" and any(x is not None for x in (
+                self.output_sha256, self.usability, self.research_utility)):
+            raise ValueError("Withdrawn trial cannot retain answer content or participant ratings")
         if self.status == "submitted" and (self.usability is None or self.research_utility is None):
             raise ValueError("Submitted trial requires participant ratings")
         return self
@@ -318,6 +336,7 @@ def audit_human_review(*, blocks, freeze, trials=(), assessments=(), reveal=None
     block_map = {b.block_id: b for b in rows}
     task_map = {t.task_id: t for b in rows for t in b.tasks}
     trial_map, grade_map = {}, defaultdict(list)
+    packet_slots = {}
     signed, attested = set(), defaultdict(set)
 
     def receipt(signature, independence, identity):
@@ -363,13 +382,15 @@ def audit_human_review(*, blocks, freeze, trials=(), assessments=(), reveal=None
     for a in assessments:
         s = slot_map.get(a.slot_id)
         t = trial_map.get(a.slot_id)
-        if (s is None or t is None or t.status != "submitted" or a.output_sha256 != t.output_sha256
+        if (s is None or t is None or t.output_sha256 is None or a.output_sha256 != t.output_sha256
                 or a.assessor_id not in block_map[s["block_id"]].assessor_ids):
-            raise ValueError("Assessment does not match submitted output and frozen assessor")
+            raise ValueError("Assessment does not match retained output and frozen assessor")
         task = task_map[s["task_id"]]
         if (not _stamp(t.recorded_at) <= _stamp(a.assessed_at) <= cutoff
                 or _stamp(a.assessed_at) >= _stamp(task.retention_until)):
             raise ValueError("Assessment outside submission or permission interval")
+        if packet_slots.setdefault(a.blinded_packet_sha256, a.slot_id) != a.slot_id:
+            raise ValueError("Blinded packet cannot be reused for a different trial slot")
         grades = grade_map[a.slot_id]
         if (any(g.assessor_id == a.assessor_id for g in grades)
                 or any(g.blinded_packet_sha256 != a.blinded_packet_sha256 for g in grades)):
@@ -389,7 +410,7 @@ def audit_human_review(*, blocks, freeze, trials=(), assessments=(), reveal=None
         unmet.append("task_category_coverage")
     if len(trial_map) != len(slot_map):
         unmet.append("missing_trial_receipts")
-    if any(t.status == "submitted" and len(grade_map[t.slot_id]) != 2 for t in trials):
+    if any(t.output_sha256 is not None and len(grade_map[t.slot_id]) != 2 for t in trials):
         unmet.append("missing_blinded_assessments")
     if any(_stamp(t.retention_until) <= cutoff for t in task_map.values()):
         unmet.append("attested_task_rights_expired")
@@ -410,12 +431,14 @@ def audit_human_review(*, blocks, freeze, trials=(), assessments=(), reveal=None
             if disagreements:
                 counts["assessor_disagreement"] += 1
             flags = {issue for g in grades for issue in g.critical_issues}
+            if t:
+                flags.update(t.participant_critical_issues)
             issue_counts.update(flags)
             counts["critical_issue_trials"] += bool(flags)
             for g in grades:
                 grade_counts["accuracy_"+str(g.accuracy)] += 1
                 grade_counts["caveat_"+str(g.caveat_comprehension)] += 1
-            verified = bool(t and t.status == "submitted" and len(grades) == 2 and not disagreements
+            verified = bool(t and t.status == "submitted" and len(grades) == 2 and not disagreements and not flags
                             and all(g.accuracy == 2 and g.caveat_comprehension == 2 and g.evidence_supported
                                     and not g.critical_issues for g in grades))
             if verified:
@@ -440,6 +463,7 @@ def audit_human_review(*, blocks, freeze, trials=(), assessments=(), reveal=None
             "assessor_disagreements": counts["assessor_disagreement"],
             "critical_issue_trials": counts["critical_issue_trials"], "critical_issue_counts": dict(sorted(issue_counts.items())),
             "assessor_rating_counts": dict(sorted(grade_counts.items())),
+            "assessment_receipt_count": sum(grade_counts["accuracy_"+str(n)] for n in range(3)),
             "successful_elapsed_ms_n": len(elapsed), "median_successful_elapsed_ms": _median(elapsed),
             "budget_penalized_elapsed_ms_n": len(penalty), "mean_budget_penalized_elapsed_ms": (
                 sum(penalty)/len(penalty) if penalty else None),
@@ -459,7 +483,7 @@ def audit_human_review(*, blocks, freeze, trials=(), assessments=(), reveal=None
         latest = max([frozen, *(_stamp(t.recorded_at) for t in trials),
                       *(_stamp(a.assessed_at) for a in assessments)])
         if (not rows or len(trial_map) != len(slot_map)
-                or any(t.status == "submitted" and len(grade_map[t.slot_id]) != 2 for t in trials)
+                or any(t.output_sha256 is not None and len(grade_map[t.slot_id]) != 2 for t in trials)
                 or not latest <= _stamp(reveal.revealed_at) <= cutoff
                 or reveal.locked_receipts_sha256 != locked
                 or arm_mapping_commitment(reveal.candidate_arm, reveal.nonce_sha256) != freeze.arm_mapping_commitment
@@ -496,6 +520,7 @@ def audit_human_review(*, blocks, freeze, trials=(), assessments=(), reveal=None
             "Alternating interactive workflows may reveal the arm. Only the answer-assessment packets are intended to be blinded.",
             "Same-task comparisons use different participants; repeated participants and block effects limit inference. No causal productivity or population claim.",
             "Full-answer counts require two identical full-accuracy/evidence/caveat ratings with no critical flags. Disagreement remains unresolved and is not averaged away.",
+            "Retained partial outputs receive the same two-assessor review; failures never count as completed answers. Participant safety flags remain visible even without an output.",
             "Failed, missing and unverified slots stay in the denominator; full-budget penalties are analytical conventions, not measured durations.",
             "No human review or benchmark is performed by this module; even structurally complete receipts cannot close human acceptance.",
         ],
