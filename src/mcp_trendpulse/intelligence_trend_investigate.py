@@ -84,8 +84,10 @@ class SignalRequest(FrozenModel):
         return self
 
 
-def _dispatch(request, *, execute, observed, cache):
+def _dispatch(request, *, execute, observed, cache, fetcher=None):
     common = dict(days=request.days, execute=execute, observed_at=observed, cache=cache)
+    if fetcher is not None:
+        common["fetcher"] = fetcher
     if request.source == "wikimedia":
         return discover_pageviews(article_title=request.selector, project=request.project,
                                   end_date=request.end_date, **common)
@@ -276,13 +278,15 @@ def _accept(request, plan, receipt, result, cutoff):
 
 
 def investigate_trend_signals(*, requests=(), imported_signals=(), execute=False, as_of=None, cache=None,
-                              context_snapshots=(), research_goal="trend_validation"):
+                              context_snapshots=(), research_goal="trend_validation", _execution_control=None):
     """Collect at most four explicitly selected existing keyless source adapters.
 
     Historical as_of is replay/plan only. Live requests use a single UTC start
     for the existing adapters' observation anchors. Finish time is separate.
     No imported terms automatically become live requests.
     """
+    if _execution_control is not None and not execute:
+        raise ValueError("Execution control requires explicit live collection")
     if type(execute) is not bool or (execute and as_of is not None):
         raise ValueError("Live collection requires explicit opt-in and current observation time")
     if not isinstance(requests, (list, tuple)) or len(requests) > MAX_OPERATIONS:
@@ -332,14 +336,32 @@ def investigate_trend_signals(*, requests=(), imported_signals=(), execute=False
         if not execute:
             receipts.append(receipt)
             continue
-        result = _dispatch(request, execute=True, observed=start, cache=cache)
-        out, accepted = _accept(request, plan, receipt, result, _now())
+        if _execution_control is not None and not _execution_control.before(request, receipt):
+            receipts.append(receipt)
+            continue
+        if _execution_control is None:
+            result = _dispatch(request, execute=True, observed=start, cache=cache)
+            out, accepted = _accept(request, plan, receipt, result, _now())
+        else:
+            try:
+                result = _dispatch(request, execute=True, observed=start, cache=cache,
+                                   fetcher=_execution_control.fetcher(request.source))
+                out, accepted = _accept(request, plan, receipt, result, _now())
+            except Exception:
+                # A failed controlled operation must not erase completed
+                # receipts or leak exception text. Unknown accounting stops
+                # subsequent operations in the orchestration controller.
+                out, accepted = dict(receipt), []
+                out.update(status="other_source_unavailable", network_performed=None,
+                           requests_attempted=None, cache_hit=None)
         candidate = {**records, **{_digest(row): row for row in accepted}}
         if _payload_bytes(list(candidate.values())) > MAX_INPUT_BYTES:
             out.update(status="input_capacity_exceeded", input_capacity_omission=True)
         else:
             out["signal_ids"] = sorted({add(row, out["request_id"]) for row in accepted})
         receipts.append(out)
+        if _execution_control is not None:
+            _execution_control.after(request, out)
 
     rows = [records[k] for k in sorted(records)]
     # Existing analysis surfaces retain their own limits and semantics.
