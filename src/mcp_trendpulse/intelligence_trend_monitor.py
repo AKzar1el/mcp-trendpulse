@@ -321,7 +321,8 @@ class PersistentWatchStore:
                 if count >= MAX_EVENTS_PER_RULE_DAY:
                     raise ValueError("Monitor daily recorded evaluation budget exceeded")
                 event = {
-                    "rule_id": rule_id, "recorded_at": now, "status": status, "prior_status": state["last_status"],
+                    "rule_id": rule_id, "rule_created_at": body["created_at"], "recorded_at": now,
+                    "status": status, "prior_status": state["last_status"],
                     "prior_phase": state["phase"], "phase": new_state["phase"],
                     "evidence_period_end": evidence["evidence_period_end"], "evidence_id": evidence["evidence_id"],
                     "input_id": new_state["last_input_id"], "history_snapshot_id": snapshot["snapshot_id"],

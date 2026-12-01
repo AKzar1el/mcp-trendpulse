@@ -42,7 +42,7 @@ trigger without new evidence. Zero baseline, missing, partial, conflicting,
 stale or incompatible data do not reset active/armed state. Evidence high-water
 dates never move backward. Same complete period/value window recaptures are
 duplicates; changed same-period windows require review, never a new trigger.
-Full correction propagation across later windows belongs to V7.04.
+The caller selects the explicit history path each time; switching to an older or changed same-period history cannot reset the high-water mark. Full correction propagation across later windows belongs to V7.04.
 Unavailable and no-data source receipts are shown at source-family level only,
 not falsely matched to a particular rule. A valid measurement is not source
 availability verification. Preview reports proposed state without consuming

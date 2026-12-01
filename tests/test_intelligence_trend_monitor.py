@@ -83,7 +83,7 @@ def test_hysteresis_rearm_cooldown_and_new_trigger(tmp_path, monkeypatch):
     db, _, store, rule_id = setup(tmp_path, monkeypatch, cooldown_days=3)
     assert evaluate(store, rule_id, db)["status"] == "triggered_local"
     for day, value, expected in ((4, 30, "active_condition"), (5, 10, "rearmed"),
-                                 (6, 10, "below_threshold"), (7, 40, "triggered_local")):
+                                 (6, 10, "below_threshold"), (7, 50, "triggered_local")):
         retain(db, [signal(day, value)], day+1, monkeypatch)
         assert evaluate(store, rule_id, db)["status"] == expected
     assert len(store.events(rule_id)) == 5
@@ -209,3 +209,65 @@ def test_normalized_metrics_and_invalid_hysteresis_rejected():
     raw.update(metric_type="google_trends_normalized_interest", metric_unit="relative_index_0_100")
     with pytest.raises(ValueError, match="count metric"):
         monitor.MonitorRule.from_signal(raw, max_age_days=3)
+
+
+def test_daily_record_budget_is_atomic_and_duplicates_are_free(tmp_path, monkeypatch):
+    db, _, store, rule_id = setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(monitor, "MAX_EVENTS_PER_RULE_DAY", 1)
+    assert evaluate(store, rule_id, db)["status"] == "triggered_local"
+    assert evaluate(store, rule_id, db)["status"] == "duplicate_evaluation"
+    before = store.get(rule_id)
+    retain(db, [signal(3, 80, capture=4)], 4, monkeypatch, hour=13)
+    # Identical local capture anchor, different measured revision.
+    assert evaluate(store, rule_id, db, record=False)["status"] == "conflicting_revisions"
+    with pytest.raises(ValueError, match="daily recorded evaluation budget"):
+        evaluate(store, rule_id, db)
+    assert store.get(rule_id) == before and len(store.events(rule_id)) == 1
+    clock(monkeypatch, 5)
+    assert evaluate(store, rule_id, db)["status"] == "conflicting_revisions"
+    assert len(store.events(rule_id)) == 2
+
+
+def test_same_period_changed_window_and_older_history_do_not_retrigger(tmp_path, monkeypatch):
+    db, _, store, rule_id = setup(tmp_path, monkeypatch)
+    assert evaluate(store, rule_id, db)["status"] == "triggered_local"
+    alternate = tmp_path/"alternate.sqlite3"
+    retain(alternate, [signal(d, v) for d, v in enumerate([10, 10, 40, 40])], 5, monkeypatch)
+    assert evaluate(store, rule_id, alternate)["status"] == "revision_review_required"
+    older = tmp_path/"older.sqlite3"
+    retain(older, [signal(d, 20) for d in range(4)], 6, monkeypatch)
+    # A different same-period window cannot reset the original active phase.
+    assert evaluate(store, rule_id, older)["status"] == "revision_review_required"
+    assert store.get(rule_id)["state"]["phase"] == "active"
+    # Advance with an eligible new complete period, then revisit the older window.
+    retain(db, [signal(4, 30)], 6, monkeypatch, hour=13)
+    assert evaluate(store, rule_id, db)["status"] == "active_condition"
+    assert evaluate(store, rule_id, older)["status"] == "out_of_order_evidence"
+    assert store.get(rule_id)["state"]["last_evidence_period_end"] == "2026-11-05"
+
+
+def test_unavailable_source_family_receipt_without_target_history(tmp_path, monkeypatch):
+    from mcp_trendpulse import intelligence_package_downloads as packages
+    from mcp_trendpulse.intelligence_core import BudgetCache
+
+    clock(monkeypatch, 10)
+    db = tmp_path/"history.sqlite3"
+    monkeypatch.setattr(packages, "_http_get", lambda *args: (503, {}))
+    report = trend.investigate_trend_signals(
+        execute=True, cache=BudgetCache(tmp_path),
+        requests=[trend.SignalRequest(source="npm", selector="zod")],
+    )
+    history.record_trend_history(
+        report, path=db, rights={"npm_package_downloads": "https://example.org/terms"},
+        permit_local_retention=True,
+    )
+    raw = signal(0, 10)
+    raw.update(source_id="npm_package_downloads", metric_type="npm_package_downloads", metric_unit="downloads")
+    rule = monitor.MonitorRule.from_signal(raw, max_age_days=3)
+    store = monitor.PersistentWatchStore(tmp_path/"monitor.sqlite3")
+    rule_id = store.create(rule, permit_local_metadata=True,
+                           rights_reference="https://example.org/terms")["rule_id"]
+    r = evaluate(store, rule_id, db)
+    assert r["status"] == "no_retained_target_history"
+    assert r["source_level_receipts"][0]["status"] == "provider_rate_limited"
+    assert not r["source_receipts_match_target_verified"] and not r["network_performed"]
