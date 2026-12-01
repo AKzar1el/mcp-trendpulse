@@ -5,7 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from mcp_trendpulse import intelligence_hn_algolia as hn
 from mcp_trendpulse import intelligence_package_downloads as packages
+from mcp_trendpulse import intelligence_stackexchange as stack
 from mcp_trendpulse import intelligence_trend_investigate as trend
 from mcp_trendpulse import intelligence_wikimedia as wiki
 from mcp_trendpulse.news_intelligence_schema import _digest
@@ -190,3 +192,75 @@ def test_more_than_legacy_lifecycle_series_budget_is_explicit_not_truncated():
     assert r["signal_count"] == 17 and r["research_report"] is not None
     assert r["lifecycle_status"] == "series_budget_exceeded"
     assert r["lifecycle_series_count"] == 17 and r["lifecycle_report"] is None
+
+
+def test_discussion_adapters_retain_bounded_sampling_and_no_private_body(monkeypatch):
+    stamp = datetime.fromisoformat("2026-11-26T10:00:00Z")
+    epoch = int(stamp.timestamp())
+
+    def hn_fetch(url, params):
+        return 200, {"hits": [{
+            "objectID": "12345678", "title": "Python timeout reliability",
+            "url": "https://example.org/article", "created_at": stamp.isoformat(),
+            "created_at_i": epoch, "points": 1, "num_comments": 2, "_tags": ["story"],
+            "story_text": "DO_NOT_RETURN_HN_BODY", "author": "DO_NOT_RETURN_AUTHOR",
+        }], "nbHits": 100, "nbPages": 10, "page": 0, "hitsPerPage": 10}
+
+    def stack_fetch(url, params):
+        return 200, {"items": [{
+            "question_id": 120034567, "title": "Python API timeout", "tags": ["python"],
+            "link": "https://stackoverflow.com/questions/120034567/python-api-timeout",
+            "creation_date": epoch, "last_activity_date": epoch + 10, "answer_count": 1,
+            "is_answered": True, "view_count": 42, "score": 1,
+            "body": "DO_NOT_RETURN_STACK_BODY",
+        }], "has_more": True, "quota_remaining": 200, "quota_max": 300}
+
+    monkeypatch.setattr(hn, "_fetch", hn_fetch)
+    monkeypatch.setattr(stack, "_http_get", stack_fetch)
+    r = trend.investigate_trend_signals(execute=True, cache=Cache(), requests=[
+        trend.SignalRequest(source="hn", selector="Python timeout"),
+        trend.SignalRequest(source="stackoverflow", selector="python", term="timeout"),
+    ])
+    a, b = r["source_receipts"]
+    assert a["status"] == b["status"] == "observed_partial"
+    assert a["source_coverage"]["source_total_matches_reported"] == 100
+    assert a["source_coverage"]["matching_hits_not_fetched_reported"] == 99
+    assert b["source_coverage"]["has_more"] is True
+    assert b["source_coverage"]["quota_remaining"] == 200
+    assert r["signal_count"] == 2
+    assert all(x["signal"]["coverage_status"] == "partial" for x in r["signals"])
+    assert "DO_NOT_RETURN" not in json.dumps(r)
+    assert r["market_demand_score"] is None
+
+
+def test_wikimedia_redirect_is_not_silently_substituted(monkeypatch):
+    calls = []
+
+    def fetch(url, params):
+        calls.append(url)
+        return 200, {"query": {"redirects": [{"from": "Python", "to": "Other title"}],
+                               "pages": [{"pageid": 123, "ns": 0, "title": "Other title"}]}}
+
+    monkeypatch.setattr(wiki, "_http_get", fetch)
+    r = trend.investigate_trend_signals(execute=True, cache=Cache(), requests=[
+        trend.SignalRequest(source="wikimedia", selector="Python", project="en.wikipedia.org"),
+    ])
+    assert len(calls) == 1
+    assert r["source_receipts"][0]["status"] == "redirect_requires_canonical_title"
+    assert r["status"] == "unavailable" and not r["signals"]
+
+
+def test_impossible_success_without_cache_or_transport_is_rejected(monkeypatch):
+    actual = trend.discover_package_downloads
+
+    def fake(**kwargs):
+        plan = actual(**{**kwargs, "execute": False})
+        return {**plan, "status": "no_data"} if kwargs["execute"] else plan
+
+    monkeypatch.setattr(trend, "discover_package_downloads", fake)
+    r = trend.investigate_trend_signals(execute=True, requests=[
+        trend.SignalRequest(source="pypi", selector="pydantic"),
+    ])
+    assert r["source_receipts"][0]["status"] == "invalid_adapter_receipt"
+    assert r["status"] == "unavailable"
+

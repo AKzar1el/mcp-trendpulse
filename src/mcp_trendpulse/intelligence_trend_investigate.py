@@ -40,8 +40,8 @@ _FAILURES = frozenset({
     "local_cooldown_unavailable", "response_too_large", "metadata_unavailable",
     "source_unavailable", "zero_or_not_loaded_unknown", "package_not_found_or_data_unavailable",
     "invalid_source_shape", "invalid_source_scope", "invalid_source_window",
-    "invalid_source_metadata", "article_not_found", "ambiguous_article", "redirected_article",
-    "disambiguation_article", "invalid_metadata_shape", "article_title_not_exact",
+    "invalid_source_metadata", "article_not_found", "invalid_article_metadata",
+    "redirect_requires_canonical_title", "canonical_title_mismatch", "disambiguation_requires_article",
 })
 
 
@@ -141,7 +141,7 @@ def _plan_receipt(request, plan):
         "requests_attempted": 0, "network_performed": False, "cache_hit": False,
         "observed_at": None, "source_window": None, "signal_ids": [],
         "missing_dates": None, "source_rows_received": None, "source_rows_rejected": None,
-        "input_capacity_omission": False,
+        "input_capacity_omission": False, "source_coverage": None,
     }
     receipt["request_id"] = _digest([receipt["request"], receipt["source_id"], receipt["scope"]])
     _screen(receipt)
@@ -173,6 +173,28 @@ def _count(value):
     return value if type(value) is int and 0 <= value <= 2**53 - 1 else None
 
 
+def _source_coverage(request, result):
+    """Retain bounded provider coverage metadata without copying raw bodies."""
+    if request.source == "wikimedia":
+        verified = result.get("article_verification")
+        return {"canonical_article_verified": verified == "verified_canonical_article"}
+    if request.source in ("npm", "pypi"):
+        return {key: _count(result.get(key))
+                for key in ("source_lag_days", "source_rows_all_history")}
+    if request.source == "hn":
+        more = result.get("source_other_pages_present")
+        return {
+            "source_total_matches_reported": _count(result.get("source_total_matches_reported")),
+            "matching_hits_not_fetched_reported": _count(result.get("matching_hits_not_fetched_reported")),
+            "source_other_pages_present": more if type(more) is bool else None,
+            "first_page_only": True,
+        }
+    more = result.get("has_more")
+    return {"has_more": more if type(more) is bool else None, "first_page_only": True,
+            "quota_remaining": _count(result.get("quota_remaining")),
+            "backoff_seconds": _count(result.get("backoff_seconds"))}
+
+
 def _accept(request, plan, receipt, result, cutoff):
     """Project adapter receipts and only accept matching typed observations."""
     out = dict(receipt)
@@ -193,6 +215,10 @@ def _accept(request, plan, receipt, result, cutoff):
         return out, []
     if not isinstance(status, str) or status not in _OK:
         out["status"] = status if isinstance(status, str) and status in _FAILURES else "other_source_unavailable"
+        return out, []
+    if not (network or cached):
+        return out, []
+    if request.source == "wikimedia" and result.get("article_verification") != "verified_canonical_article":
         return out, []
     try:
         observed = datetime.fromisoformat(_utc(result.get("observed_at")))
@@ -242,7 +268,8 @@ def _accept(request, plan, receipt, result, cutoff):
         return out, []
     out.update(status=status, observed_at=observed.isoformat(), source_window=window,
                missing_dates=missing, source_rows_received=_count(result.get("source_rows_received")),
-               source_rows_rejected=_count(result.get("source_rows_rejected")))
+               source_rows_rejected=_count(result.get("source_rows_rejected")),
+               source_coverage=_source_coverage(request, result))
     return out, selected
 
 
