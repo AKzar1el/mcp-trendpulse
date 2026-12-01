@@ -140,7 +140,7 @@ def _check_schema(conn, *, initialize):
 
 
 @contextmanager
-def _connect(path, *, write=False, create=False):
+def _connect(path, *, write=False, create=False, schema_checker=_check_schema):
     db = _path(path)
     if write and create and not db.exists():
         db.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -163,7 +163,7 @@ def _connect(path, *, write=False, create=False):
             conn.execute("PRAGMA query_only=ON")
         with conn:
             conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-            _check_schema(conn, initialize=write and create)
+            schema_checker(conn, initialize=write and create)
             page_size = conn.execute("PRAGMA page_size").fetchone()[0]
             max_pages = MAX_DB_BYTES // page_size
             if conn.execute("PRAGMA page_count").fetchone()[0] > max_pages:

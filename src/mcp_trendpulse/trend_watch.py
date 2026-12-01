@@ -117,6 +117,11 @@ def parse_evidence(payload: bytes, *, keyword: str, market: str) -> list[tuple[d
     return rows
 
 
+def _window_means(values, window, *, average=fmean):
+    """Shared preceding/recent window arithmetic for manual watch policies."""
+    return average(values[-2 * window:-window]), average(values[-window:])
+
+
 def evaluate_watch(
     rule: WatchRule, rows: list[tuple[date, float]], *, as_of: date | None = None
 ) -> WatchDecision:
@@ -135,8 +140,7 @@ def evaluate_watch(
     max_age_days = min(62, max(14, int(2 * cadence_days)))
     if ((as_of if as_of is not None else date.today()) - latest_date).days > max_age_days:
         return WatchDecision(rule.id, "stale_data", latest, None, None, None)
-    previous = fmean(value for _, value in rows[-2 * rule.window : -rule.window])
-    current = fmean(value for _, value in rows[-rule.window :])
+    previous, current = _window_means([value for _, value in compared], rule.window)
     if previous <= 0:
         return WatchDecision(rule.id, "zero_baseline", latest, previous, current, None)
     growth = 100.0 * (current - previous) / previous
