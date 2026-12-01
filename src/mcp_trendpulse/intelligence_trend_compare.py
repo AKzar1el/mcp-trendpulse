@@ -107,6 +107,7 @@ def _outliers(rows, values, w):
 def _changes(rows, values, w):
     found = []
     previous_direction = None
+    first_up = None
     for i in range(w, len(values) - w + 1):
         comparison = _shift(values[i-w:i], values[i:i+w])
         direction = comparison["persistent_direction_candidate"]
@@ -114,22 +115,24 @@ def _changes(rows, values, w):
         # retrospective boundary is not the exact physical onset or a signal
         # known at that date; its following window was required.
         if direction and direction != previous_direction:
-            found.append({
+            candidate = {
                 "boundary_candidate_period": rows[i].period.start_date.isoformat(),
                 "following_window_last_period_end": rows[i+w-1].period.end_date.isoformat(),
                 "direction": direction,
                 "baseline_window": _span(rows[i-w:i]),
                 "following_window": _span(rows[i:i+w]),
                 "comparison": comparison,
-            })
+            }
+            found.append(candidate)
+            if direction == "up" and first_up is None:
+                first_up = candidate
         previous_direction = direction
     return {
         "candidate_count": len(found),
         "candidates": found[:MAX_CHANGE_CANDIDATES],
         "candidates_omitted": max(0, len(found) - MAX_CHANGE_CANDIDATES),
-        "first_upshift_boundary_candidate": next(
-            (x["boundary_candidate_period"] for x in found if x["direction"] == "up"), None,
-        ),
+        "first_upshift_boundary_candidate": first_up["boundary_candidate_period"] if first_up else None,
+        "first_upshift_following_window_end": first_up["following_window_last_period_end"] if first_up else None,
         "method": "adjacent_rolling_windows_median_mad_persistence_retrospective",
         "exact_change_point_verified": False,
     }
@@ -235,12 +238,17 @@ def _view(key, signals, batch):
     # normalization. Suppress seasonal-recurrence cohorts from onset ordering.
     geography = None
     if key[3] and not seasonality["detected"]:
+        captures_by_period = defaultdict(set)
+        for sig in signals:
+            captures_by_period[(sig.period.start_date, sig.period.end_date)].add(sig.observed_at.isoformat())
         geography = {
             "match": (*key[:3], *key[4:], batch,
                       tuple(tuple(p) for p in view["analysis"]["period_grid"]),
-                      tuple(view["observed_at_values"])),
-            "country": key[3],
+                      tuple(tuple(sorted(captures_by_period[p])) for p in sorted(captures_by_period))),
+            "country": key[3], "series_id": _digest(key), "normalization_batch_proxy": batch,
             "first_upshift_boundary_candidate": change["first_upshift_boundary_candidate"],
+            "first_upshift_following_window_end": change["first_upshift_following_window_end"],
+            "seasonality_excluded_as_explanation": False,
         }
     return view, geography
 

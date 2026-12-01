@@ -159,3 +159,19 @@ def test_real_saved_source_fixture_and_sensitive_input():
     assert {s["source_id"] for s in r["series"]} == {x["source_id"] for x in data}
     with pytest.raises(ValueError, match="sensitive"):
         report([{**rows([1])[0], "source_url": "https://example.org/?q=test%40example.org"}])
+
+
+def test_geographical_matching_checks_capture_anchor_for_every_period():
+    a = rows([20]*7+[80]*14, country="SI")
+    b = rows([10]*14+[40]*7, country="AT")
+    a[0]["observed_at"] = "2026-11-27T12:00:00Z"
+    b[1]["observed_at"] = "2026-11-27T12:00:00Z"
+    # Same set of capture dates, different per-period capture assignments.
+    assert not report(a+b)["geographic_timing_candidates"]
+    b[1]["observed_at"] = CUT
+    b[0]["observed_at"] = "2026-11-27T12:00:00Z"
+    g = report(a+b)["geographic_timing_candidates"][0]["market_timing"]
+    assert all(x["series_id"] for x in g)
+    assert all(x["first_upshift_following_window_end"] > x["first_upshift_boundary_candidate"] for x in g)
+    assert not any(x["seasonality_excluded_as_explanation"] for x in g)
+
