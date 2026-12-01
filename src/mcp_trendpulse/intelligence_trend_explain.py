@@ -7,7 +7,7 @@ source periods and publication/seen/capture semantics remain distinct.
 from __future__ import annotations
 
 import json
-from datetime import date, datetime
+from datetime import date
 from urllib.parse import unquote
 
 from mcp_trendpulse.intelligence_lifecycle import MAX_SERIES, _series_key
