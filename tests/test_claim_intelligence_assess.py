@@ -200,3 +200,23 @@ def test_factcheck_rating_does_not_enter_evidence_assessment():
     assert r["status"]=="supported"
     assert r["numeric_confidence"] is None
     assert not any("rating" in str(k).lower() for k in r)
+
+
+def test_joint_support_bundle_requires_every_source_to_be_within_age_policy():
+    old = source("old-bundle", capture="2026-01-01T00:00:00Z")
+    fresh = source("fresh-bundle")
+    g, c = graph(supporting=[old, fresh])
+    joint = EvidenceRelation(claim_id=c.claim_id, evidence_ids=(old[1].evidence_id, fresh[1].evidence_id),
+                             relation="supports", scope_alignment="matched", rationale="Joint evidence required")
+    # Keep the origin anchor and its exact representation from the fixture.
+    origin = next(e for e in g.evidence if e.evidence_id == c.origin_evidence_id)
+    merged = build_claim_graph(as_of=CUT, sources=g.sources, evidence=g.evidence, claims=g.claims,
+                               relations=[joint], document_texts={
+                                   old[0].source_revision_id: old[2],
+                                   fresh[0].source_revision_id: fresh[2],
+                                   origin.source_revision_id: origin.excerpt,
+                               })
+    policy = AssessmentPolicy(claim_id=c.claim_id, temporal_relevance="current", max_evidence_age_days=30)
+    assert assess(merged, c, policies=[policy])["status"] == "unverified"
+    assert assess(g, c, policies=[policy])["status"] == "supported"
+

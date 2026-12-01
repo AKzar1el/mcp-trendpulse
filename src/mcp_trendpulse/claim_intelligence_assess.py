@@ -163,8 +163,12 @@ def assess_claim_evidence(graph, *, as_of, policies=(), lineage_report=None):
                               "status":state,"threshold_days":policy.max_evidence_age_days})
         support = role_sources["supports"]
         contradict = role_sources["contradicts"]
-        support_fresh = {sid for sid in support if age_by_source[sid] == "within_policy"}
-        contradict_fresh = {sid for sid in contradict if age_by_source[sid] == "within_policy"}
+        # A joint evidence set is usable only if every required revision
+        # satisfies the capture-age policy. One fresh member cannot rescue it.
+        support_fresh = any(all(age_by_source[sid] == "within_policy" for sid in bundle["source_revision_ids"])
+                            for bundle in role_bundles["supports"])
+        contradict_fresh = any(all(age_by_source[sid] == "within_policy" for sid in bundle["source_revision_ids"])
+                               for bundle in role_bundles["contradicts"])
         both = bool(support and contradict)
         if both:
             status = "disputed"
