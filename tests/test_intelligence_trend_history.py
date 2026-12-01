@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from mcp_trendpulse import intelligence_package_downloads as packages
 from mcp_trendpulse import intelligence_trend_history as history
 from mcp_trendpulse import intelligence_trend_investigate as trend
 from mcp_trendpulse.news_intelligence_schema import _digest
@@ -223,3 +224,68 @@ def test_actual_source_receipt_preserves_failure_and_cache_scope(tmp_path, monke
     assert receipt["scope"] == r["source_receipts"][0]["scope"]
     assert receipt["provider_available_at"] is None
     assert saved["missing_values_imputed"] is False
+
+
+def test_cache_replay_retains_original_observation_and_local_availability(tmp_path, monkeypatch):
+    clock(monkeypatch, DAY1)
+    request = trend.SignalRequest(source="npm", selector="example-package")
+    calls = []
+
+    class Cache:
+        body = None
+
+        def cached(self, key):
+            return self.body
+
+        def blocked(self, source):
+            return False
+
+        def reserve(self, source, cap):
+            pass
+
+        def save(self, key, body, ttl):
+            self.body = body
+
+    def fetch(url, ecosystem):
+        calls.append(url)
+        return 200, {"package": "example-package", "start": "2026-11-20", "end": "2026-11-26",
+                     "downloads": [{"day": f"2026-11-{20+i}", "downloads": i}
+                                   for i in range(7) if i != 3]}
+
+    monkeypatch.setattr(packages, "_http_get", fetch)
+    cache = Cache()
+    live = trend.investigate_trend_signals(requests=[request], execute=True, cache=cache)
+    assert live["source_receipts"][0]["status"] == "observed_partial"
+    assert live["source_receipts"][0]["missing_dates"] == ["2026-11-23"]
+    db = tmp_path / "history.sqlite3"
+    assert record(db, live)["inserted"] == 7
+    earlier = export(db)
+    # Same-day cached replay (existing cache key is anchored to UTC day).
+    later = "2026-11-28T13:00:00Z"
+    clock(monkeypatch, later)
+    cached = trend.investigate_trend_signals(requests=[request], execute=True, cache=cache)
+    assert len(calls) == 1 and cached["source_receipts"][0]["cache_hit"]
+    assert cached["signals"] == live["signals"]
+    assert record(db, cached)["existing"] == 6
+    assert export(db) == earlier
+    saved = export(db, later)
+    assert len(saved["signals"]) == 6 and len(saved["source_receipts"]) == 2
+    assert all(x["ingested_at"].startswith("2026-11-28T12:00:00") for x in saved["signals"])
+    assert {x["content"]["cache_hit"] for x in saved["source_receipts"]} == {True, False}
+    assert all(x["content"]["missing_dates"] == ["2026-11-23"] for x in saved["source_receipts"])
+    assert not saved["receipt_links_not_in_export"]
+    filtered = export(db, later, ingested_from=later)
+    assert filtered["signals"] == [] and len(filtered["receipt_links_not_in_export"]) == 6
+
+
+def test_reingestion_after_expiry_does_not_restore_old_local_availability(tmp_path, monkeypatch):
+    clock(monkeypatch, DAY1)
+    db = tmp_path / "history.sqlite3"
+    r = report(signal())
+    record(db, r, retention_days=1)
+    clock(monkeypatch, DAY2)
+    result = record(db, r, retention_days=1)
+    assert result["expired_purged"] == result["inserted"] == 1
+    assert export(db)["signals"] == []
+    assert export(db, DAY2)["signals"][0]["available_at"].startswith("2026-11-29")
+

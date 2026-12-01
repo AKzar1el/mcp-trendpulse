@@ -112,6 +112,8 @@ def _path(path):
     for item in (db, *(Path(str(db) + s) for s in ("-journal", "-wal", "-shm"))):
         if item.exists() and (not item.is_file() or item.stat().st_nlink != 1):
             raise ValueError("History requires a regular unshared database file")
+    if any(Path(str(db) + suffix).exists() for suffix in ("-wal", "-shm")):
+        raise ValueError("Unexpected history WAL sidecars")
     return db
 
 
@@ -166,9 +168,9 @@ def _connect(path, *, write=False, create=False):
             max_pages = MAX_DB_BYTES // page_size
             if conn.execute("PRAGMA page_count").fetchone()[0] > max_pages:
                 raise ValueError("History database exceeds physical size budget")
+            if conn.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
+                raise ValueError("Unexpected history journal mode")
             if write:
-                if conn.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
-                    raise ValueError("Unexpected history journal mode")
                 conn.execute(f"PRAGMA max_page_count={max_pages}")
                 conn.execute("PRAGMA secure_delete=ON")
             yield conn
@@ -197,7 +199,7 @@ def _receipt(row, start, completed, signals):
     # Reuse the original adapter plan-only contract; no cache or I/O. Import
     # here to keep the independent storage surface free of an import cycle.
     from mcp_trendpulse.intelligence_trend_investigate import (
-        _FAILURES, _OK, SignalRequest, _dispatch, _plan_receipt,
+        _FAILURES, _METRICS, _OK, SignalRequest, _dispatch, _plan_receipt,
     )
 
     if not isinstance(row, dict):
@@ -222,13 +224,28 @@ def _receipt(row, start, completed, signals):
     observed = _stamp(row["observed_at"]) if row.get("observed_at") is not None else None
     if observed is not None and observed > completed:
         raise ValueError("Receipt observed after report completion")
+    term = (plan["article_title"] if request.source == "wikimedia" else
+            plan["package"] if request.source in ("npm", "pypi") else
+            plan["query"] if request.source == "hn" else plan["term"] or plan["tag"])
+    periods = set()
     for i in ids:
         s = signals[i]
-        if (s["signal"]["source_id"] != expected["source_id"]
-                or s["signal"]["source_url"] != expected["source_url"]
+        sig = s["signal"]
+        period = sig["period"]
+        if (sig["source_id"] != expected["source_id"]
+                or sig["source_url"] != expected["source_url"]
                 or s["observed_at"] != observed
-                or expected["request_id"] not in s["origins"]):
+                or expected["request_id"] not in s["origins"]
+                or sig["metric_type"] != _METRICS[request.source]
+                or sig["raw_term"] != term or sig["normalized_term"] != term.casefold()
+                or sig["country"] != plan["country"] or sig["language"] != plan["language"]
+                or sig["provenance"]["is_observed_search_query"]
+                or sig["coverage_status"] not in ("observed", "partial")
+                or (request.source in ("hn", "stackoverflow") and sig["coverage_status"] != "partial")
+                or period["granularity"] != "daily" or period["start_date"] != period["end_date"]
+                or period["start_date"] in periods):
             raise ValueError("Receipt references a mismatched observation")
+        periods.add(period["start_date"])
     cached, network, attempts = (row.get(k) for k in ("cache_hit", "network_performed", "requests_attempted"))
     if (any(x is not None and type(x) is not bool for x in (cached, network))
             or (attempts is not None and (type(attempts) is not int
@@ -238,7 +255,7 @@ def _receipt(row, start, completed, signals):
         raise ValueError("Invalid receipt collection metadata")
     if status in _OK and (observed is None or not (cached is True or network is True)):
         raise ValueError("Ungrounded successful source receipt")
-    if (ids and status not in ("observed", "observed_partial")) or (status == "no_data" and ids):
+    if bool(ids) != (status in ("observed", "observed_partial")):
         raise ValueError("Invalid receipt measurement status")
     missing = row.get("missing_dates")
     if missing is not None:
@@ -269,8 +286,15 @@ def _receipt(row, start, completed, signals):
                                       datetime.fromisoformat(observed))
         if window != row.get("source_window"):
             raise ValueError("History receipt window mismatch")
-        if missing is not None and any(first is None or not first <= date.fromisoformat(d) <= last for d in missing):
-            raise ValueError("Source gap outside receipt window")
+        if any(first is None or not first <= date.fromisoformat(d) <= last for d in periods):
+            raise ValueError("Observation outside receipt window")
+        if missing is not None and any(first is None or not first <= date.fromisoformat(d) <= last
+                                       or d in periods for d in missing):
+            raise ValueError("Source gap outside receipt window or overlaps measurement")
+        if request.source in ("npm", "pypi", "wikimedia") and first is not None:
+            expected_days = {(first + timedelta(days=i)).isoformat() for i in range((last-first).days+1)}
+            if missing != sorted(expected_days - periods) or (status == "observed" and missing):
+                raise ValueError("Inconsistent source gap coverage")
         result["source_window"] = window
     _screen(result)
     return result
@@ -279,7 +303,7 @@ def _receipt(row, start, completed, signals):
 def _prepare(report, now):
     _json(report, MAX_REPORT_BYTES)
     if (not isinstance(report, dict) or report.get("method") != _METHOD
-            or report.get("schema_version") != 1
+            or type(report.get("schema_version")) is not int or report["schema_version"] != 1
             or report.get("report_id") != _digest({k: v for k, v in report.items() if k != "report_id"})):
         raise ValueError("Expected fingerprinted V6 trend investigation")
     start, completed = _stamp(report["as_of"]), _stamp(report["completed_at"])
@@ -366,7 +390,7 @@ def _purge(conn, now):
 def record_trend_history(report, *, path, rights, permit_local_retention=False, retention_days=90):
     """Explicitly ingest a complete bounded V6 report, with per-source rights references.
 
-    Exact replays do not extend retention or change original availability.
+    Replays of still-retained revisions do not extend retention or change availability.
     Imported rights references and provider provenance are caller declarations,
     not independently verified licenses or timestamps.
     """
@@ -379,25 +403,30 @@ def record_trend_history(report, *, path, rights, permit_local_retention=False, 
     for source, url in rights.items():
         _source(source)
         _public_url(url)
-    now = _current()
-    entries = _prepare(report, now)
+    preflight_at = _current()
+    entries = _prepare(report, preflight_at)
     if any(source not in rights for _, _, source, _ in entries):
         raise ValueError("Missing local retention rights for source")
-    expiry = _stamp((datetime.fromisoformat(now) + timedelta(days=retention_days)).isoformat())
-    pending = []
-    for kind, i, source, content in entries:
-        item = _envelope(kind, i, source, content, now=now, expires=expiry,
-                         reference=rights[source], report_id=report["report_id"])
-        pending.append((kind, i, source, now, expiry, _screen(item), _digest(item)))
-    # An empty plan must not create even an empty database.
-    if not pending:
+    def envelope_rows(now):
+        expiry = _stamp((datetime.fromisoformat(now) + timedelta(days=retention_days)).isoformat())
+        result = []
+        for kind, i, source, content in entries:
+            item = _envelope(kind, i, source, content, now=now, expires=expiry,
+                             reference=rights[source], report_id=report["report_id"])
+            result.append((kind, i, source, now, expiry, _screen(item), _digest(item)))
+        return result
+
+    # Validate envelope size and rights before any disk operation.
+    if not envelope_rows(preflight_at):
         return {"status": "nothing_to_record", "inserted": 0, "existing": 0, "expired_purged": 0}
     with _connect(path, write=True, create=True) as conn:
-        # Capture was prepared before opening the transaction. Reject a
-        # backward local clock or out-of-order writer rather than backdate.
+        # Local transaction timestamp is obtained only after the write lock,
+        # not before validation or waiting for competing writers.
+        now = _current()
         latest = conn.execute("SELECT MAX(ingested_at) FROM history_entries").fetchone()[0]
-        if latest is not None and latest > now:
+        if now < preflight_at or (latest is not None and latest > now):
             raise ValueError("Local ingestion clock moved backward")
+        pending = envelope_rows(now)
         purged = _purge(conn, now)
         inserted = existing = 0
         for row in pending:
@@ -442,6 +471,9 @@ def export_trend_history(*, path, as_of, source_id=None, ingested_from=None):
         params.append(source_id)
     sql = " FROM history_entries WHERE " + " AND ".join(where)
     with _connect(path) as conn:
+        latest = conn.execute("SELECT MAX(ingested_at) FROM history_entries").fetchone()[0]
+        if latest is not None and latest > now:
+            raise ValueError("Local ingestion clock moved backward")
         counts = dict(conn.execute("SELECT kind,COUNT(*)" + sql + " GROUP BY kind", params))
         if counts.get("signal", 0) > MAX_INPUT_SIGNALS or counts.get("receipt", 0) > MAX_EXPORT_RECEIPTS:
             raise ValueError("History export exceeds record budget; narrow source or ingestion range")
@@ -465,6 +497,7 @@ def export_trend_history(*, path, as_of, source_id=None, ingested_from=None):
         "limitations": [
             "Only retained local ingestions at or before cutoff; source availability before ingestion is unknown.",
             "Expired records are excluded even for earlier as-of dates; export before expiry for reproducibility.",
+            "Ingestion timestamps are trusted local transaction anchors, not independently certified exact commit times.",
             "Multiple source revisions and cache observations are not independent samples.",
             "No data or missing receipt links do not establish zero activity; scope or retention can exclude records.",
             "Caller-attested retention rights and fingerprints do not authenticate providers or authorize redistribution.",
@@ -478,5 +511,9 @@ def export_trend_history(*, path, as_of, source_id=None, ingested_from=None):
 def prune_trend_history(*, path):
     """Explicitly remove expired local entries; never change retained revisions."""
     with _connect(path, write=True) as conn:
-        deleted = _purge(conn, _current())
+        now = _current()
+        latest = conn.execute("SELECT MAX(ingested_at) FROM history_entries").fetchone()[0]
+        if latest is not None and latest > now:
+            raise ValueError("Local ingestion clock moved backward")
+        deleted = _purge(conn, now)
     return {"expired_purged": deleted, "network_performed": False}
