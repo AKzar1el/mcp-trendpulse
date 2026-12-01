@@ -48,14 +48,17 @@ outcome references remain inspectable. No automatic storage writes.
   never add epsilon. Average the available scaled errors only.
 - Group metrics by exact lead from last training observation, not just
   nominal horizon step. Pair each candidate against last-observation on
-  the identical eligible targets, with both denominators. A relative MAE
+  the identical eligible targets, with both denominators. The trailing median
+  candidate is also compared separately to seasonal naive and drift on
+  matched outcomes. A relative MAE
   reduction is descriptive only, requires five matched targets and nonzero
   baseline MAE. No automatic winner or cross-lead/cross-series comparison.
 - For each evaluation forecast, use only earlier calibration-partition
   errors for the same model and lead whose actuals were already locally
   available at that origin. Re-evaluate calibration actuals as of that
   origin; later revisions cannot retrospectively alter its interval.
-  At least eight eligible distinct target periods. Radius is the
+  Calibration samples retain the originating prediction-set fingerprint,
+  including the candidate model. At least eight eligible distinct target periods. Radius is the
   ceil(0.8 * (n+1))-th sorted absolute residual, lower bounded at zero;
   unsafe or unavailable intervals abstain. Nominal 80% is a design target,
   not a valid coverage guarantee under dependent time-series errors.

@@ -6,7 +6,7 @@ import pytest
 from mcp_trendpulse import intelligence_trend_history as history
 from mcp_trendpulse import intelligence_trend_investigate as trend
 from mcp_trendpulse.intelligence_trend_forecast import ForecastTarget
-from mcp_trendpulse.intelligence_trend_forecast_evaluation import evaluate_count_forecasts
+from mcp_trendpulse.intelligence_trend_forecast_evaluation import _fold_metrics, evaluate_count_forecasts
 from mcp_trendpulse.news_intelligence_schema import _digest
 
 START = date(2026, 10, 1)
@@ -80,6 +80,9 @@ def test_linear_walk_forward_matched_mae_mase_and_earlier_intervals(tmp_path, mo
     matched = m["linear_drift"]["matched_last_observation_comparison"]
     assert matched["matched_targets"] == 5 and matched["relative_mae_reduction_pct"] == 100
     assert not matched["predictive_superiority_verified"]
+    other = m["recent_window_median"]["matched_other_baseline_comparisons"]
+    assert {x["reference_model_id"] for x in other} == {"seasonal_naive", "linear_drift"}
+    assert all(x["matched_targets"] == 5 for x in other)
     assert m["linear_drift"]["empirical_interval_coverage"] == 1
     assert m["linear_drift"]["interval_scored_targets"] == 5
     for fold in r["folds"]:
@@ -92,6 +95,8 @@ def test_linear_walk_forward_matched_mae_mase_and_earlier_intervals(tmp_path, mo
             assert all(s["outcome_latest_local_available_at"] <= fold["origin"]
                        and s["origin"] < fold["origin"] for s in interval["calibration_samples"])
             assert not interval["coverage_guaranteed"]
+            assert all(s["prediction_set_id"] in {f["prediction_set_id"] for f in r["folds"]}
+                       for s in interval["calibration_samples"])
     assert r == run(path)
     assert r["evaluation_id"] == _digest({k: v for k, v in r.items() if k != "evaluation_id"})
     assert path.read_bytes() == before and not r["history_written"] and not r["network_performed"]
@@ -197,3 +202,18 @@ def test_retrospective_import_cannot_create_historical_training(tmp_path, monkey
     assert r["status"] == "insufficient_eligible_outcomes"
     assert r["folds"][0]["reason"] == "no_retained_target_history"
     assert r["evaluation_target_counts"]["by_status"]["forecast_abstained"] == 1
+
+
+def test_mixed_interval_coverage_is_fraction_not_boolean():
+    rows = [
+        {"absolute_error": 1, "scaled_absolute_error": 0.5, "interval_covered": True,
+         "interval": {"lower": 0, "upper": 2}},
+        {"absolute_error": 3, "scaled_absolute_error": 1.5, "interval_covered": False,
+         "interval": {"lower": 0, "upper": 4}},
+        {"absolute_error": 2, "scaled_absolute_error": None, "interval_covered": None, "interval": None},
+    ]
+    r = _fold_metrics(rows)
+    assert r["scored_targets"] == 3 and r["mae"] == 2
+    assert r["mase_denominator_count"] == 2 and r["mase_nonseasonal_lag1"] == 1
+    assert r["interval_scored_targets"] == 2 and r["interval_covered_targets"] == 1
+    assert r["empirical_interval_coverage"] == 0.5 and r["mean_interval_width"] == 3

@@ -110,7 +110,8 @@ def _interval(calibration, records, *, model_id, lead, prediction, origin):
             if actual["status"] != "observed":
                 continue
             samples.append({
-                "forecast_id": fold["forecast_id"], "origin": fold["origin"],
+                "forecast_id": fold["forecast_id"], "prediction_set_id": fold["prediction_set_id"],
+                "origin": fold["origin"],
                 "period_start": point["period_start"], "period_end": point["period_end"],
                 "absolute_error": abs(actual["value"] - point["value"]),
                 "outcome_record_ids": actual["record_ids"],
@@ -150,13 +151,33 @@ def _fold_metrics(points):
         "mase_zero_or_unavailable_scale_count": len(errors)-len(scaled),
         "interval_scored_targets": len(covered),
         "interval_covered_targets": sum(p["interval_covered"] for p in covered),
-        "empirical_interval_coverage": mean(p["interval_covered"] for p in covered) if covered else None,
+        "empirical_interval_coverage": sum(p["interval_covered"] for p in covered)/len(covered) if covered else None,
         "mean_interval_width": mean(p["interval"]["upper"]-p["interval"]["lower"] for p in covered)
         if covered else None,
     }
 
 
-def _summaries(folds, expected_leads):
+def _matched_comparison(outcomes, model, reference):
+    pairs = []
+    for o in outcomes:
+        scored = {p["model_id"]: p for p in o["predictions"] if p["absolute_error"] is not None}
+        if model in scored and reference in scored:
+            pairs.append((scored[model], scored[reference]))
+    candidate = _fold_metrics([p[0] for p in pairs])
+    baseline = _fold_metrics([p[1] for p in pairs])
+    base_mae, candidate_mae = baseline["mae"], candidate["mae"]
+    return {
+        "reference_model_id": reference, "matched_targets": len(pairs),
+        "candidate": candidate, "baseline": baseline,
+        "relative_mae_reduction_pct": (100*(1-candidate_mae/base_mae)
+                                       if len(pairs) >= MIN_COMPARISON_TARGETS and base_mae else None),
+        "minimum_descriptive_comparison_targets": MIN_COMPARISON_TARGETS,
+        "sufficient_descriptive_sample": len(pairs) >= MIN_COMPARISON_TARGETS,
+        "predictive_superiority_verified": False,
+    }
+
+
+def _summaries(folds):
     """Matched comparisons by exact lead; no pooled horizon or model winner."""
     groups = defaultdict(list)
     for fold in folds:
@@ -165,7 +186,7 @@ def _summaries(folds, expected_leads):
         for outcome in fold["outcomes"]:
             groups[outcome["lead_periods_from_last_observation"]].append(outcome)
     result = []
-    for lead in sorted(set(groups) | set(expected_leads)):
+    for lead in sorted(groups):
         outcomes = groups[lead]
         by_model = defaultdict(list)
         for outcome in outcomes:
@@ -181,22 +202,12 @@ def _summaries(folds, expected_leads):
                 **_fold_metrics(points),
             }
             if model != "last_observation":
-                pairs = []
-                for o in outcomes:
-                    scored = {p["model_id"]: p for p in o["predictions"] if p["absolute_error"] is not None}
-                    if model in scored and "last_observation" in scored:
-                        pairs.append((scored[model], scored["last_observation"]))
-                a, b = [p[0] for p in pairs], [p[1] for p in pairs]
-                candidate, baseline = _fold_metrics(a), _fold_metrics(b)
-                base_mae, candidate_mae = baseline["mae"], candidate["mae"]
-                row["matched_last_observation_comparison"] = {
-                    "matched_targets": len(pairs), "candidate": candidate, "baseline": baseline,
-                    "relative_mae_reduction_pct": (100*(1-candidate_mae/base_mae)
-                                                   if len(pairs) >= MIN_COMPARISON_TARGETS and base_mae else None),
-                    "minimum_descriptive_comparison_targets": MIN_COMPARISON_TARGETS,
-                    "sufficient_descriptive_sample": len(pairs) >= MIN_COMPARISON_TARGETS,
-                    "predictive_superiority_verified": False,
-                }
+                row["matched_last_observation_comparison"] = _matched_comparison(outcomes, model, "last_observation")
+            if model == "recent_window_median":
+                row["matched_other_baseline_comparisons"] = [
+                    _matched_comparison(outcomes, model, reference)
+                    for reference in ("seasonal_naive", "linear_drift")
+                ]
             metrics.append(row)
         result.append({
             "lead_periods_from_last_observation": lead, "target_periods": len(outcomes),
@@ -243,7 +254,7 @@ def evaluate_count_forecasts(*, target, history_path, calibration_origins=(), ev
             "training_period_count": len(forecast["training_periods"]),
             "training_naive_lag1_mae": _scale(forecast) if available else None,
             "raw_term": forecast["target_scope"]["original_terms"][0] if available else None,
-            "target_periods": forecast["target_periods"], "models": [], "outcomes": [],
+            "target_periods": forecast["target_periods"], "models": [], "outcomes": [], "prediction_set_id": None,
         }
         if available:
             periods = forecast["target_periods"]
@@ -251,6 +262,7 @@ def evaluate_count_forecasts(*, target, history_path, calibration_origins=(), ev
                 raise ValueError("Forecast target periods overlap; choose non-overlapping origins")
             previous_end = periods[-1]["period_end"]
             fold["models"] = forecast["baselines"] + [_candidate(forecast, target.granularity)]
+            fold["prediction_set_id"] = _digest([fold["forecast_id"], fold["models"]])
             for p in periods:
                 actual = _actual(records, p, origin=origin, cutoff=cutoff, term=fold["raw_term"])
                 row = {**p, "actual": actual, "predictions": []}
@@ -297,7 +309,7 @@ def evaluate_count_forecasts(*, target, history_path, calibration_origins=(), ev
             "requested": requested, "forecasted": forecasted, "observed": outcome_counts["observed"],
             "by_status": dict(sorted(outcome_counts.items())),
         },
-        "metrics_by_lead": _summaries(folds, ()),
+        "metrics_by_lead": _summaries(folds),
         "status": "descriptive_evaluation" if outcome_counts["observed"] else "insufficient_eligible_outcomes",
         "nominal_interval_coverage": NOMINAL_INTERVAL_COVERAGE,
         "minimum_calibration_targets": MIN_CALIBRATION_TARGETS,
