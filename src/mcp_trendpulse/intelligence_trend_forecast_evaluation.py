@@ -7,7 +7,6 @@ No claim of prospective issuance, exchangeability or predictive superiority.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from datetime import datetime
 from statistics import mean, median
 
 from mcp_trendpulse.intelligence_lifecycle import _MIN_WINDOW, _series_key
