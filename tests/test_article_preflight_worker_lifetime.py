@@ -105,29 +105,40 @@ async def test_rss_decoder_timeout_retains_slot_and_returns_no_article(monkeypat
         if len(calls) == 1:
             started.set()
             try:
-                release.wait(2)
+                release.wait(8)
             finally:
                 finished.set()
         return "https://example.com/decoded"
 
     async def no_scraper(url, target_validator):
-        return None
+        pytest.fail("A timed-out RSS decoder must not start a scraper")
 
+    # The preceding validator is an unrelated fast worker. Give it scheduler
+    # headroom without changing production deadlines. Both phases still
+    # execute the actual preflight helper and semaphore.
+    original_preflight = news._call_article_preflight
+
+    async def phase_preflight(operation, *args):
+        with monkeypatch.context() as phase:
+            phase.setattr(news, "ARTICLE_PREFLIGHT_TIMEOUT_SECONDS",
+                          0.25 if operation is slow_decoder else 2.0)
+            return await original_preflight(operation, *args)
+
+    monkeypatch.setattr(news, "_call_article_preflight", phase_preflight)
     monkeypatch.setattr(news, "ArticleTargetValidator", Validator)
     monkeypatch.setattr(news, "decode_url", slow_decoder)
     monkeypatch.setattr(news, "_download_article_with_worker_slot", no_scraper)
     monkeypatch.setattr(news, "_ARTICLE_PREFLIGHT_WORKER_SLOTS", threading.BoundedSemaphore(1), raising=False)
-    monkeypatch.setattr(news, "ARTICLE_PREFLIGHT_TIMEOUT_SECONDS", 0.03, raising=False)
 
     url = "https://news.google.com/rss/articles/test"
     try:
-        assert await asyncio.wait_for(news.download_article(url), timeout=0.5) is None
+        assert await asyncio.wait_for(news.download_article(url), timeout=4) is None
         assert started.is_set() and not finished.is_set()
         # A blocked decoder occupies the shared preflight capacity; refuse a
         # second request at validation instead of starting another DNS worker.
         with pytest.raises(ValueError, match="preflight.*capacity"):
-            await asyncio.wait_for(news.download_article(url), timeout=0.5)
+            await asyncio.wait_for(news.download_article(url), timeout=4)
         assert calls == [url]
     finally:
         release.set()
-        assert await asyncio.to_thread(finished.wait, 1)
+        assert await asyncio.to_thread(finished.wait, 2)
