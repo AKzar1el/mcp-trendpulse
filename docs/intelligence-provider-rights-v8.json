@@ -1,0 +1,1055 @@
+{
+  "schema_version": 1,
+  "reviewed_repository_commit": "a869d51aac4ee9095e0eaca1a411a27db3cf5075",
+  "reviewed_on": "2026-12-01",
+  "purpose": "V8.03 engineering rights inventory; no legal or release authorization",
+  "provider_record_count": 52,
+  "source_groups": {
+    "catalog": 25,
+    "deferred": 1,
+    "mjau_v2": 5,
+    "mjau_v3": 2,
+    "news": 4,
+    "other": 10,
+    "trend": 5
+  },
+  "public_commercial_release_approved": false,
+  "scope_limit": "Named provider declarations and identified legacy/optional/import paths. Dynamic publishers, RSSHub routes, records, account contracts, provider-side retention and deployed runtime are not enumerated or cleared.",
+  "cache_retention_gap": "BudgetCache.cached filters until>now and save overwrites exact keys; expiry is not physical removal. No source-specific purge, backup erasure, or rights-expiry enforcement proven for shared cache.",
+  "osv_source_index": "https://google.github.io/osv.dev/data/",
+  "osv_feed_license_hints": [
+    {
+      "feed": "GitHub Advisory Database",
+      "listed_license": "CC-BY-4.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "PyPI Advisory Database",
+      "listed_license": "CC-BY-4.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Go Vulnerability Database",
+      "listed_license": "CC-BY-4.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Rust Advisory Database",
+      "listed_license": "CC0-1.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Drupal Advisory Database",
+      "listed_license": "MIT",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Global Security Database",
+      "listed_license": "CC0-1.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "OSS-Fuzz",
+      "listed_license": "CC-BY-4.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Rocky Linux",
+      "listed_license": "BSD (unspecified)",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "AlmaLinux",
+      "listed_license": "MIT",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Haskell Security Advisories",
+      "listed_license": "CC0-1.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "RConsortium Advisory Database",
+      "listed_license": "Apache-2.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "OpenSSF Malicious Packages",
+      "listed_license": "Apache-2.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Python Software Foundation Database",
+      "listed_license": "CC-BY-4.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Bitnami Vulnerability Database",
+      "listed_license": "Apache-2.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Ubuntu",
+      "listed_license": "CC-BY-SA-4.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "opam",
+      "listed_license": "CC0-1.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Erlang Ecosystem Foundation CNA",
+      "listed_license": "CC-BY-4.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Android",
+      "listed_license": "CC-BY-4.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Azure Linux",
+      "listed_license": "MIT",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "BellSoft",
+      "listed_license": "MIT",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Chainguard / Wolfi",
+      "listed_license": "CC-BY-NC-ND-4.0 / Chainguard License for Commercial Scanners",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "CleanStart",
+      "listed_license": "Apache-2.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Curl",
+      "listed_license": "MIT",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Docker Hardened Images",
+      "listed_license": "Apache-2.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Julia Security Advisories",
+      "listed_license": "CC-BY-4.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Red Hat Security Data",
+      "listed_license": "CC-BY-4.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Red Hat Lightwell",
+      "listed_license": "CC-BY-4.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "V8 / Chromium",
+      "listed_license": "Apache-2.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Debian Security Advisories (converted)",
+      "listed_license": "not specified on reviewed source index",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "Alpine SecDB (converted)",
+      "listed_license": "CC-BY-SA-4.0",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    },
+    {
+      "feed": "NVD CVEs (converted)",
+      "listed_license": "not specified on reviewed source index",
+      "record_rights_verified": false,
+      "bulk_redistribution_approved": false
+    }
+  ],
+  "sources": [
+    {
+      "group": "catalog",
+      "id": "ashby",
+      "access": "public board lookup",
+      "scope": "Employer job posting metadata",
+      "policy_references": [
+        "https://developers.ashbyhq.com/"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Employer text, database access and applicant privacy rights are not granted by a public job-board API.",
+      "attribution": "Cite original employer posting URL; do not retain applicant information.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "cellar",
+      "access": "public keyless",
+      "scope": "EU legal publication metadata",
+      "policy_references": [
+        "https://op.europa.eu/en/web/about-us/legal-notices/publications-office-of-the-european-union-copyright"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "EU-owned editorial material CC BY 4.0; specific CELLAR records and publications require their own notices. Third-party and industrial-property exclusions.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "cfpb",
+      "access": "public keyless",
+      "scope": "Structured complaint categories, not narrative bodies",
+      "policy_references": [
+        "https://cfpb.github.io/ccdb5-api/"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Complaint publication does not establish blanket redistribution or personal-data rights.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "changedetection_local",
+      "access": "self-hosted loopback only",
+      "scope": "Private watch inventory",
+      "policy_references": [
+        "https://changedetection.io/docs/api_v1/"
+      ],
+      "evidence_basis": "owner_or_original_source_required",
+      "checked_on": null,
+      "rights_scope": "Software license does not convey watched-page or private inventory rights.",
+      "attribution": "No private URL, secret or tenant identity in external reports.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No external publication; owner-specific authorization and retention review required.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "companies_house",
+      "access": "free registered key",
+      "scope": "Public UK company records",
+      "policy_references": [
+        "https://developer.company-information.service.gov.uk/"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Confirm applicable service/record license, personal data and permitted downstream use before retention/export.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "copernicus",
+      "access": "public catalogue metadata",
+      "scope": "STAC collection metadata, not asset downloads",
+      "policy_references": [
+        "https://dataspace.copernicus.eu/"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Catalogue access and each satellite product's license are distinct; confirm specific collection terms and attribution.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "cordis",
+      "access": "public keyless; endpoint availability not guaranteed",
+      "scope": "EURIO project and grant metadata",
+      "policy_references": [
+        "https://www.cordis.europa.eu/about/legal",
+        "https://www.cordis.europa.eu/about/services"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "EU-owned editorial content CC BY 4.0; beneficiary-supplied materials depend on respective grant terms. Verify dataset-specific conditions.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "ecb",
+      "access": "public keyless",
+      "scope": "Named SDMX series",
+      "policy_references": [
+        "https://data.ecb.europa.eu/help/api/data"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Review ECB data-specific copyright and third-party conditions; do not equate public access with redistribution permission.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "entsoe",
+      "access": "registered API token; free approval",
+      "scope": "Electricity load for named EIC domain",
+      "policy_references": [
+        "https://transparency.entsoe.eu/"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Check dataset-specific usage, account restrictions and third-party rights; approval and free limits are not verified.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "epo",
+      "access": "registered OAuth; free threshold, no paid overage",
+      "scope": "Bounded patent bibliographic metadata",
+      "policy_references": [
+        "https://www.epo.org/en/service-support/ordering/terms-and-conditions/ops-terms-and-conditions",
+        "https://www.epo.org/en/service-support/ordering/fair-use"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "Registered OPS contract permits incorporation in products but prohibits distributing raw data as such. Weekly 4 GB free threshold per fair-use charter; respect account limits and amendments.",
+      "attribution": "Preserve publication number, original patent authority, original link and changes.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "Block raw data-as-such redistribution; review actual contract, derived product scope and quota before release.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "eurostat",
+      "access": "public keyless",
+      "scope": "Statistical observations by dataset and geography",
+      "policy_references": [
+        "https://ec.europa.eu/eurostat/help/copyright-notice"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "General attributed reuse; non-Eurostat data, many non-EU/EFTA/candidate-country series and specified trade classifications have commercial exceptions. Check exact dataset and country.",
+      "attribution": "Cite dataset DOI/code, access date, Eurostat and changes; include applicable disclaimer.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "gdelt_latest",
+      "access": "public keyless",
+      "scope": "Latest batch manifest, not article copies",
+      "policy_references": [
+        "https://gdeltproject.org/about.html",
+        "https://www.gdeltproject.org/"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "GDELT's own released datasets allow reuse including commercial use with citation and link. This does not grant rights to the original publishers' articles or images.",
+      "attribution": "Cite The GDELT Project and link its site; preserve original publisher references.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "github_issues",
+      "access": "public keyless",
+      "scope": "Bounded issue research",
+      "policy_references": [
+        "https://docs.github.com/en/site-policy/acceptable-use-policies/github-acceptable-use-policies",
+        "https://docs.github.com/en/rest/search/search"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "GitHub information-usage restrictions apply; issue authors' text is not automatically licensed by repository code license. No sale of personal information or spam.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "gleif",
+      "access": "public keyless",
+      "scope": "LEI reference data",
+      "policy_references": [
+        "https://www.gleif.org/en/meta/lei-data-terms-of-use"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "GLEIF access-service LEI and reference data CC0; access can be modified or suspended; no ownership or payment inference.",
+      "attribution": "Cite GLEIF, exact LEI, observation date and original record.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "greenhouse",
+      "access": "public board lookup",
+      "scope": "Published job index",
+      "policy_references": [
+        "https://developers.greenhouse.io/job-board.html"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Employer text, database access and applicant privacy rights are not granted by a public job-board API.",
+      "attribution": "Cite original employer posting URL; do not retain applicant information.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "greenhouse_job",
+      "access": "public board lookup",
+      "scope": "Individual public job description",
+      "policy_references": [
+        "https://developers.greenhouse.io/job-board.html"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Employer text, database access and applicant privacy rights are not granted by a public job-board API.",
+      "attribution": "Cite original employer posting URL; do not retain applicant information.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "lever",
+      "access": "public board lookup",
+      "scope": "Employer job postings",
+      "policy_references": [
+        "https://github.com/lever/postings-api"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Employer text, database access and applicant privacy rights are not granted by a public job-board API.",
+      "attribution": "Cite original employer posting URL; do not retain applicant information.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "openalex",
+      "access": "keyless limited or registered free allowance; no paid fallback",
+      "scope": "OpenAlex scholarly metadata",
+      "policy_references": [
+        "https://help.openalex.org/api/authentication/",
+        "https://help.openalex.org/data/licenses/"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "OpenAlex's data is CC0. Linked works and other locations have their own licenses; API capacity can cost money.",
+      "attribution": "Link OpenAlex record and original DOI/source; preserve scope.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "rsshub_local",
+      "access": "self-hosted loopback only",
+      "scope": "Explicit route to upstream RSS",
+      "policy_references": [
+        "https://github.com/DIYgod/RSSHub"
+      ],
+      "evidence_basis": "owner_or_original_source_required",
+      "checked_on": null,
+      "rights_scope": "RSSHub code license does not grant access or reuse rights to its upstream routes.",
+      "attribution": "Cite original site/feed, not merely RSSHub.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "Review each underlying feed and terms; no arbitrary route or new public redistribution.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "sec_companyconcept",
+      "access": "public keyless; declared contact User-Agent and fair access",
+      "scope": "Named XBRL concept",
+      "policy_references": [
+        "https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "SEC provides free public EDGAR access and specifies request etiquette; the access policy is not a blanket copyright grant for third-party filings.",
+      "attribution": "Cite filer, accession/source, period and exact reported concept; no filing body reuse.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "sec_companyfacts",
+      "access": "public keyless; declared contact User-Agent and fair access",
+      "scope": "Named company XBRL facts",
+      "policy_references": [
+        "https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "SEC provides free public EDGAR access and specifies request etiquette; the access policy is not a blanket copyright grant for third-party filings.",
+      "attribution": "Cite filer, accession/source, period and exact reported concept; no filing body reuse.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "smartrecruiters",
+      "access": "public board lookup",
+      "scope": "Employer job posting metadata",
+      "policy_references": [
+        "https://developers.smartrecruiters.com/"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Employer text, database access and applicant privacy rights are not granted by a public job-board API.",
+      "attribution": "Cite original employer posting URL; do not retain applicant information.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "ted",
+      "access": "public keyless",
+      "scope": "Published EU notices, award metadata",
+      "policy_references": [
+        "https://ted.europa.eu/en/legal-notice"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "Generally reusable procurement notices; SIMAP metadata CC0, EU-owned editorial content CC BY 4.0. Third-party rights and personal data exceptions remain.",
+      "attribution": "Cite notice ID/URL, date, EU source, license/changes when applicable.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "usaspending",
+      "access": "public keyless",
+      "scope": "Federal award/spending data",
+      "policy_references": [
+        "https://api.usaspending.gov/docs/endpoints"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Public access is not a content or database license; determine original-source rights, privacy and allowed retention per record.",
+      "attribution": "Cite award ID, agency and period; distinguish obligations, awards and disbursements.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "worldbank",
+      "access": "public keyless",
+      "scope": "Indicator observations",
+      "policy_references": [
+        "https://datacatalog.worldbank.org/public-licenses"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "Default World Bank datasets CC BY 4.0 with additional dispute terms; other/third-party datasets can differ.",
+      "attribution": "Cite World Bank, indicator, original provider where required, license and modifications.",
+      "retention": "Shared SQLite cache: successful projection TTL 3600s; failure TTL 45–120s; expired rows are not physically purged. No long-term retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "deferred",
+      "id": "apple_app_store",
+      "access": "license-blocked prior pilot; no enabled adapter",
+      "scope": "Metadata-only competitor catalog feasibility",
+      "policy_references": [
+        "https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/"
+      ],
+      "evidence_basis": "prior_repository_review",
+      "checked_on": null,
+      "rights_scope": "Prior review found promotional asset restrictions and unresolved non-promotional competitor catalog rights.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "No enabled adapter or retention authorization.",
+      "downstream": "Blocked; no implementation or release without source-specific clearance.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "mjau_v2",
+      "id": "depsdev_v3_resolved_dependencies",
+      "access": "bounded public keyless",
+      "scope": "Version-specific dependency graph",
+      "policy_references": [
+        "https://docs.deps.dev/api/v3/"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "API access is not a blanket grant to upstream package, project, model, dataset or source content; confirm original licenses.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Local TTL 12h; shared cache expiry is not deletion.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "mjau_v2",
+      "id": "endoflife_date_v1_release_cycle",
+      "access": "bounded public keyless",
+      "scope": "Release/support lifecycle metadata",
+      "policy_references": [
+        "https://endoflife.date/docs/api/v1/"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "API access is not a blanket grant to upstream package, project, model, dataset or source content; confirm original licenses.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Local TTL 24h; shared cache expiry is not deletion.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "mjau_v2",
+      "id": "github_privacy_safe_star_history",
+      "access": "bounded public GitHub access",
+      "scope": "Aggregated repository star history",
+      "policy_references": [
+        "https://docs.github.com/en/site-policy/acceptable-use-policies/github-acceptable-use-policies",
+        "https://docs.github.com/en/rest/search/search"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "GitHub usage restrictions apply; no personal profiles, contact lists or resale of personal information.",
+      "attribution": "Cite repository and sampled period; suppress personal identities.",
+      "retention": "Local TTL 12h; shared cache expiry is not deletion.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "mjau_v2",
+      "id": "hf_public_hub_catalog_v2",
+      "access": "bounded public keyless",
+      "scope": "Public model/dataset catalogue metadata",
+      "policy_references": [
+        "https://huggingface.co/docs/hub/api"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "API access is not a blanket grant to upstream package, project, model, dataset or source content; confirm original licenses.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Local TTL 6h; shared cache expiry is not deletion.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "mjau_v2",
+      "id": "openssf_published_scorecard",
+      "access": "bounded public keyless",
+      "scope": "Published heuristic assessment",
+      "policy_references": [
+        "https://scorecard.dev/"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "API access is not a blanket grant to upstream package, project, model, dataset or source content; confirm original licenses.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Local TTL 24h; shared cache expiry is not deletion.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "mjau_v3",
+      "id": "mjau_v3_osv_querybatch",
+      "access": "excluded from public package; separate experimental opt-in",
+      "scope": "PyPI/npm exact versions; IDs, modified dates and links",
+      "policy_references": [
+        "https://google.github.io/osv.dev/data/",
+        "https://google.github.io/osv.dev/data/new",
+        "https://google.github.io/osv.dev/post-v1-querybatch/"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "Heterogeneous per-original-feed licenses: GHSA/PYSEC CC BY 4.0, other CC0/MIT/Apache/BSD/CC BY-SA, Chainguard/Wolfi NC-ND or commercial scanner contract. Prefix is only a hint; actual source record provenance must be reviewed.",
+      "attribution": "Retain original database/source, advisory link, applicable license, credit and changes; OSV aggregator citation alone is insufficient.",
+      "retention": "V3 compact projection TTL 3600s; no raw advisory redistribution; shared-cache expiry not deletion.",
+      "downstream": "Block raw/bulk/public commercial distribution without verified original feed rights and attribution; no expansion of ecosystems.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "mjau_v3",
+      "id": "mjau_v3_wikidata_action_api",
+      "access": "excluded from public package; separate experimental opt-in; keyless",
+      "scope": "Exact QIDs and bounded structured labels/aliases",
+      "policy_references": [
+        "https://www.wikidata.org/wiki/Wikidata:Licensing",
+        "https://www.mediawiki.org/wiki/Wikimedia_APIs/Access_policy",
+        "https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "Structured main, Property, Lexeme and EntitySchema namespace data CC0; other namespace text and media are not blanket CC0. No automatic entity confirmation.",
+      "attribution": "Exact QID links, original fields and scope; meaningful contact-bearing User-Agent; honor Retry-After.",
+      "retention": "V3 projection TTL 3600s; shared-cache expiry does not establish physical deletion.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "news",
+      "id": "gdelt_articles",
+      "access": "public keyless; best effort",
+      "scope": "DOC candidate article metadata",
+      "policy_references": [
+        "https://gdeltproject.org/about.html",
+        "https://www.gdeltproject.org/"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "GDELT's own released datasets allow reuse including commercial use with citation and link. This does not grant rights to the original publishers' articles or images.",
+      "attribution": "Cite The GDELT Project plus original source and time/scope.",
+      "retention": "V4 GDELT TTL 900s; shared cache expired payloads remain on disk.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "news",
+      "id": "gdelt_timeline",
+      "access": "public keyless; best effort",
+      "scope": "DOC source-scoped attention counts",
+      "policy_references": [
+        "https://gdeltproject.org/about.html",
+        "https://www.gdeltproject.org/"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "GDELT's own released datasets allow reuse including commercial use with citation and link. This does not grant rights to the original publishers' articles or images.",
+      "attribution": "Cite The GDELT Project plus original source and time/scope.",
+      "retention": "V4 GDELT TTL 900s; shared cache expired payloads remain on disk.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "news",
+      "id": "google_news_rss",
+      "access": "public RSS; community integration, not an official licensed content API",
+      "scope": "Bounded headline/source links",
+      "policy_references": [
+        "https://developers.google.com/terms/",
+        "https://support.google.com/trends/answer/4365533"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "Google API terms restrict content retention and downstream reuse where applicable; they do not establish that this RSS integration has licensed API access. Original publisher rights separate.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "V4 Google batch TTL 300s; shared cache expiry is read filter, not deletion.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "news",
+      "id": "nasa_rss",
+      "access": "public RSS",
+      "scope": "NASA headline metadata",
+      "policy_references": [
+        "https://www.nasa.gov/feed/"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Review applicable NASA reuse guidance and original third-party material, including names, logos and images.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "V4 NASA TTL 300s; shared cache expiry is not deletion.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "other",
+      "id": "archive_locator_metadata",
+      "access": "offline supplied Wayback locator; no archive requests",
+      "scope": "Original-source and archived asset metadata only",
+      "policy_references": [
+        "https://web.archive.org/"
+      ],
+      "evidence_basis": "owner_or_original_source_required",
+      "checked_on": null,
+      "rights_scope": "Syntactic archive locator consistency is not archive permission, actual capture, or original asset license.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "No persistence in multimedia review.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "other",
+      "id": "bing_webmaster",
+      "access": "registered owner-scoped key",
+      "scope": "Keyword research statistics, not site analytics",
+      "policy_references": [
+        "https://learn.microsoft.com/en-us/bingwebmaster/getting-access"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Verified-site authorization and Microsoft service/data rights are distinct; review actual account terms and disclosure scope.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Local TTL 3h; no long-term or tenant-sharing grant.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "other",
+      "id": "community_news_gnews",
+      "access": "community Google News provider; best effort",
+      "scope": "Headline/search metadata",
+      "policy_references": [
+        "https://developers.google.com/terms/",
+        "https://support.google.com/trends/answer/4365533"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "Public search access and third-party publisher rights not equivalent to license; official API terms not proof of community endpoint authorization.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "No provider retention permission established by this review; do not extend retention; verify expiry/deletion and backups.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "other",
+      "id": "digestseo_context",
+      "access": "owner-configured context endpoint",
+      "scope": "Authorized project/site context",
+      "policy_references": [
+        "https://digestseo.com/"
+      ],
+      "evidence_basis": "owner_or_original_source_required",
+      "checked_on": null,
+      "rights_scope": "Internal owner context and source-specific rights; not a public data license.",
+      "attribution": "No private customer/site data or credentials in exports.",
+      "retention": "No provider retention permission established by this review; do not extend retention; verify expiry/deletion and backups.",
+      "downstream": "Only owner-approved scope; no external redistribution without approval.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "other",
+      "id": "google_trending_now_rss",
+      "access": "public RSS; separately bounded",
+      "scope": "Approximate traffic/ranked news-interest buckets",
+      "policy_references": [
+        "https://developers.google.com/terms/",
+        "https://support.google.com/trends/answer/4365533"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "RSS access does not establish reuse rights; linked publisher content separately licensed.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Local TTL 15min; shared-cache expiry not deletion.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "other",
+      "id": "google_trends_bigquery",
+      "access": "optional SDK and explicit billing-free verification",
+      "scope": "Public dataset rank/term data",
+      "policy_references": [
+        "https://cloud.google.com/blog/products/data-analytics/international-google-trends-datasets-in-bigquery"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Review Google Cloud service, dataset-specific reuse and actual billing-free eligibility; do not infer free compute from public data.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "Local result cache 15min; no long-term grant.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "other",
+      "id": "google_trends_community",
+      "access": "unofficial TrendSpy; best effort, throttled",
+      "scope": "Normalized Explore/related/ranked results",
+      "policy_references": [
+        "https://developers.google.com/terms/",
+        "https://support.google.com/trends/answer/4365533"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "No official integration grant established; Google terms and service-specific restrictions require review. Quota/cooldown are safety boundaries, not authorization.",
+      "attribution": "Cite Google Trends and exact geography, period, normalization; no absolute search-count inference.",
+      "retention": "No provider retention permission established by this review; do not extend retention; verify expiry/deletion and backups.",
+      "downstream": "No new deployment or commercial redistribution; no unofficial quota bypass.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "other",
+      "id": "google_trends_official_alpha",
+      "access": "deferred; no verified access/free quota",
+      "scope": "Proposed official API feasibility",
+      "policy_references": [
+        "https://developers.google.com/search/apis/trends"
+      ],
+      "evidence_basis": "prior_repository_review",
+      "checked_on": null,
+      "rights_scope": "Prior roadmap feasibility only; no verified approval, terms or guaranteed free usage.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "No implementation or collection.",
+      "downstream": "Blocked; no guessed endpoints, access or paid fallback.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "other",
+      "id": "operator_supplied_evidence",
+      "access": "offline caller-supplied news, claims, benchmark and trends",
+      "scope": "Original user-permitted source records",
+      "policy_references": [],
+      "evidence_basis": "owner_or_original_source_required",
+      "checked_on": null,
+      "rights_scope": "Caller attestation is not a verified license or provenance; individual source terms and expiration apply.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "V6 history max 90d opt-in; V7 monitor metadata max 90d; explicit prune/delete, no raw multimedia persistence; private study records separately controlled.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "other",
+      "id": "publisher_article_extraction",
+      "access": "user-scoped public article extraction; no bypass",
+      "scope": "Third-party article text and links",
+      "policy_references": [],
+      "evidence_basis": "owner_or_original_source_required",
+      "checked_on": null,
+      "rights_scope": "Per-publisher robots/access terms, copyright, privacy and permitted processing must be determined per original URL.",
+      "attribution": "Cite original publisher and original URL; do not copy articles into redistribution datasets.",
+      "retention": "No provider retention permission established by this review; do not extend retention; verify expiry/deletion and backups.",
+      "downstream": "Block bulk article body export or public/commercial reuse without original rights.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "trend",
+      "id": "hn",
+      "access": "public HN Algolia API",
+      "scope": "Bounded story counts and links",
+      "policy_references": [
+        "https://hn.algolia.com/api"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Search provider and original HN/publisher content rights are distinct; no blanket grant for posts or comments.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "V6 TTL 2h; history requires separate rights review.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "trend",
+      "id": "npm",
+      "access": "public downloads endpoint",
+      "scope": "Daily package download counts",
+      "policy_references": [
+        "https://docs.npmjs.com/policies/terms/"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "npm public-service terms and package licenses are distinct; specific download statistics redistribution/retention rights remain unverified.",
+      "attribution": "Cite npm downloads endpoint, package and window.",
+      "retention": "V6 TTL 24h; history requires separate rights review.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "trend",
+      "id": "pypi",
+      "access": "public PyPIStats third-party API",
+      "scope": "Daily PyPI download proxy",
+      "policy_references": [
+        "https://pypistats.org/api/"
+      ],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "PyPIStats is not PyPI's own licensed API; confirm service and source statistics rights, respect local and upstream limits.",
+      "attribution": "Preserve exact original URL, source, scope, timestamp and transformation notice; no third-party body or implied endorsement.",
+      "retention": "V6 TTL 24h; history requires separate rights review.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "trend",
+      "id": "stackoverflow",
+      "access": "public Stack Exchange API; throttles and backoff",
+      "scope": "Question metadata/counts",
+      "policy_references": [
+        "https://api.stackexchange.com/docs"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "API throttling and caching guidance checked; per-post license and attribution version still need review for text. Counts are not representative of all developer demand.",
+      "attribution": "Cite original question/source and exact search window; no question-body republication.",
+      "retention": "V6 TTL 6h; history requires separate rights review.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "trend",
+      "id": "wikimedia",
+      "access": "keyless contact User-Agent; shared limits",
+      "scope": "Article metadata and pageview counts",
+      "policy_references": [
+        "https://www.mediawiki.org/wiki/Wikimedia_APIs/Access_policy",
+        "https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits"
+      ],
+      "evidence_basis": "current_primary_policy",
+      "checked_on": "2026-12-01",
+      "rights_scope": "Licenses vary by project/API; Wikidata CC0 does not cover wiki prose or media. Wikimedia requires identification, rate-limit compliance and modest concurrency.",
+      "attribution": "Cite article/project, metric, timeframe, source URL and relevant content license.",
+      "retention": "V6 TTL 6h; optional separate explicit rights-attested history max 90d, not provider grant.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    }
+  ]
+}

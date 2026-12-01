@@ -58,6 +58,11 @@ jobs:
           UV_PYTHON: ${{ matrix.python-version }}
         run: uv sync --locked --dev
 
+      - name: Audit locked installed dependency manifest
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+        run: uv run --locked python scripts/audit_release_dependencies.py --mode locked-dev
+
       - name: Run unit tests
         env:
           UV_PYTHON: ${{ matrix.python-version }}
@@ -109,3 +114,4 @@ jobs:
           uv venv --python 3.12 "$SMOKE_VENV"
           uv pip install --python "$SMOKE_VENV/bin/python" dist/*.whl
           "$SMOKE_VENV/bin/python" -c "import mcp_trendpulse"
+          "$SMOKE_VENV/bin/python" scripts/audit_release_dependencies.py --mode wheel-smoke
