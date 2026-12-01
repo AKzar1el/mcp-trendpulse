@@ -7,7 +7,7 @@ import pytest
 
 from mcp_trendpulse import intelligence_trend_monitor as monitor
 from mcp_trendpulse import news_intelligence_investigate as news
-from mcp_trendpulse.claim_intelligence_graph import ClaimEvidenceGraph
+from mcp_trendpulse.claim_intelligence_graph import AtomicClaim, ClaimEvidenceGraph, build_claim_graph
 from mcp_trendpulse.intelligence_trend_monitor_updates import (
     format_watch_digest_markdown, review_watch_updates,
 )
@@ -241,3 +241,48 @@ def test_digest_clock_and_event_budget_shared_with_monitor(tmp_path, monkeypatch
         evaluate(store, rid, db)
     with pytest.raises(ValueError, match="backward"):
         review(store, rid, db)
+
+
+def test_recorded_correction_suppresses_original_even_if_revision_disappears(tmp_path, monkeypatch):
+    db, _, store, rid = setup(tmp_path, monkeypatch)
+    first = evaluate(store, rid, db)["event"]
+    retain(db, [signal(3, 80, capture=5)], 5, monkeypatch)
+    revised = review(store, rid, db, record=True)
+    ref = revised["record_event"]["updates"][0]["references"]
+    assert ref == {"original_event_id": first["event_id"]}
+    alternative = tmp_path/"alternative.sqlite3"
+    retain(alternative, [signal(d, v) for d, v in enumerate([10, 10, 20, 20])], 6, monkeypatch)
+    r = review(store, rid, alternative, record=True)
+    assert not r["recorded"] and not r["updates"]
+    assert r["trend_window_review_counts"]["prior_revision_review_recorded"] == 1
+    assert store.get(rid)["state"]["phase"] == "active"
+
+
+def test_claim_direction_change_and_prior_only_claims_not_retracted(tmp_path, monkeypatch):
+    db, _, store, rid = setup(tmp_path, monkeypatch)
+    graph, claim, old, _, _, supporting, _ = make_graph()
+    prior_only = AtomicClaim(subject="Acme", predicate="produced", object="20 units",
+                             polarity="affirmed", modality="allegation",
+                             origin_evidence_id=old[1].evidence_id)
+    earlier = build_claim_graph(
+        as_of="2026-11-27T12:00:00Z", sources=[old[0], supporting[0]], evidence=[old[1], supporting[1]],
+        claims=[claim, prior_only], relations=graph.relations,
+        document_texts={old[0].source_revision_id: old[2], supporting[0].source_revision_id: supporting[2]},
+    )
+    current = build_claim_graph(
+        as_of=graph.as_of, sources=[old[0]], evidence=[old[1]], claims=[claim], relations=[],
+        document_texts={old[0].source_revision_id: old[2]},
+    )
+    clock(monkeypatch, 27)
+    r = review(store, rid, db, claim_graph=current, previous_claim_graph=earlier, claim_ids=[claim.claim_id])
+    assert len(r["updates"]) == 1
+    update = r["updates"][0]
+    assert update["kind"] == "claim_direction_review"
+    assert update["details"]["previous"]["direction_status"] == "supported"
+    assert update["details"]["current"]["direction_status"] != "supported"
+    assert set(update["required_external_rights"]) == {
+        "claim:"+old[0].source_revision_id, "claim:"+supporting[0].source_revision_id,
+    }
+    assert r["claim_receipt"]["prior_only_claim_count"] == 1
+    assert not r["claim_receipt"]["prior_only_claims_mean_retracted"]
+    assert not r["claim_receipt"]["prior_assessment_used_for_notice_review"]

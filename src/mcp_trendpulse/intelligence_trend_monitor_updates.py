@@ -47,6 +47,11 @@ def _trend_review(rule, snapshot, events):
         s = _checked_signal(entry["content"]["signal"])
         if _digest(_series_key(s)) == rule.series_id:
             by_period[(s.period.start_date.isoformat(), s.period.end_date.isoformat())].append((entry, s))
+    previously_flagged = {
+        x["references"]["original_event_id"] for event in events if event.get("event_kind") == "digest_review"
+        for x in event["updates"] if x["kind"] == "trend_revision_review"
+        and x.get("references", {}).get("original_event_id")
+    }
     updates, counts = [], Counter()
     for event in events:
         if event.get("event_kind", "trend_evaluation") != "trend_evaluation":
@@ -98,7 +103,9 @@ def _trend_review(rule, snapshot, events):
             counts["original_window_incomplete_or_expired"] += 1
         else:
             counts["original_window_unchanged_in_retained_history"] += 1
-            if event["status"] == "triggered_local":
+            if event["event_id"] in previously_flagged:
+                counts["prior_revision_review_recorded"] += 1
+            elif event["status"] == "triggered_local":
                 updates.append(_item("trend_local_trigger", event["event_id"], {
                     "original_event_id": event["event_id"], "evidence_period_end": event["evidence_period_end"],
                     "recorded_at": event["recorded_at"], "historical_trigger_only": True,
@@ -158,6 +165,7 @@ def _news_updates(current, previous, rule, now):
                 continue
             updates.append(_item("news_report_revision_review", [aid, revision], {
                 "article_id": aid, "previous_revision_ids": sorted(prior), "current": row,
+                "news_run_id": receipt["news_run_id"],
                 "interpretation": "Changed supplied reporting metadata, not an authenticated correction.",
             }, rights=["news:" + row["provider"]]))
     for identity, members in sorted(events.items()):
@@ -168,6 +176,7 @@ def _news_updates(current, previous, rule, now):
                              if member_ids & {r["article_id"] for r in rows})
         updates.append(_item("news_event_candidate_update", identity, {
             "candidate_membership_id": identity, "prior_overlapping_membership_ids": overlapping,
+            "news_run_id": receipt["news_run_id"],
             "members": members, "occurrence_verified": False, "query_relevance_verified": False,
         }, rights=["news:" + m["provider"] for m in members] + [
             "news:" + m["provider"] for k in overlapping for m in old_events[k]
@@ -270,6 +279,27 @@ def _claim_updates(graph, previous, selected, changes, now):
     }
 
 
+def _metadata_item(item):
+    """Retain compact source/decision references, never document or measurement content."""
+    kind, d = item["kind"], item["details"]
+    if kind.startswith("trend_"):
+        refs = {"original_event_id": d["original_event_id"]}
+    elif kind == "claim_direction_review":
+        refs = {"claim_id": d["current"]["claim_id"], "graph_id": d["graph_id"],
+                "assessment_id": d["assessment_id"]}
+    elif kind == "claim_source_change_review":
+        refs = {"change_id": d["change"]["change_id"], "ledger_id": d["ledger_id"]}
+    elif kind == "news_report_revision_review":
+        refs = {"article_id": d["article_id"], "semantic_revision_id": d["current"]["semantic_revision_id"],
+                "observation_id": d["current"]["observation_id"], "news_run_id": d["news_run_id"]}
+    else:
+        refs = {"candidate_membership_id": d["candidate_membership_id"], "news_run_id": d["news_run_id"]}
+    for value in refs.values():
+        _id(value)
+    return {"update_id": item["update_id"], "kind": kind, "references": refs,
+            "required_external_rights": item["required_external_rights"]}
+
+
 def _rights_map(rights):
     if not isinstance(rights, dict) or len(rights) > MAX_RIGHTS:
         raise ValueError("Invalid bounded external metadata rights map")
@@ -333,8 +363,7 @@ def review_watch_updates(store, rule_id, *, history_path, record=False, max_item
                 "event_kind": "digest_review", "rule_id": rule_id, "rule_created_at": body["created_at"],
                 "recorded_at": now, "status": "local_digest_recorded", "outbound_sent": False,
                 "expires_at": body["expires_at"], "history_snapshot_id": snapshot["snapshot_id"],
-                "updates": [{"update_id": x["update_id"], "kind": x["kind"],
-                             "required_external_rights": x["required_external_rights"]} for x in batch],
+                "updates": [_metadata_item(x) for x in batch],
                 "external_rights_reference_sha256": {key: _digest(rights[key]) for key in sorted(required)},
                 "rights_basis": "caller_attested_local_metadata_through_rule_expiry",
             }

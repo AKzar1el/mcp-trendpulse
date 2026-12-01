@@ -17,7 +17,11 @@ provider correction. Missing, expired or uncomparable windows are counted
 separately, never declared corrected or zero. Legacy events without window
 references remain readable but unreviewable. The original trigger is offered
 as historical metadata only when its retained window still matches. If it
-has changed before the first digest, offer correction review instead.
+has changed before the first digest, offer correction review instead. Once
+recorded, a correction permanently suppresses the original positive trigger
+for that retained rule lifetime, even if a later supplied snapshot omits the
+revision. The record preserves the original event link; no automatic recovery
+or verdict is inferred.
 Current evidence freshness and source-family receipts remain explicit.
 
 Optional `news_report` and `previous_news_report` must be fingerprinted
@@ -55,7 +59,8 @@ pending counts are explicit; no automatic continuation. Shared daily and
 global event capacities apply to evaluation and digest records together.
 At most 100 recent history metadata events are returned; review considers
 all retained events within existing capacity. Storage retains only IDs,
-types, timing, rights-reference fingerprints and status metadata; no source
+types, timing, original event/claim/notice/news receipt references,
+rights-reference fingerprints and status metadata; no source
 text, numeric measurements, raw documents or headline bodies. No external
 metadata record without explicit `permit_external_metadata=True` and
 `external_rights` mapping for every involved source: `news:<provider>`
