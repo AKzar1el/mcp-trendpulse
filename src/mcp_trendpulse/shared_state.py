@@ -148,9 +148,11 @@ class SharedTrendsState:
             key = _regular_file(self._key_path)
             marker = _regular_file(self._marker_path)
             operation_marker = _regular_file(self._operation_marker_path)
-            if operation_marker is not None and _read_fixed(
-                self._operation_marker_path, len(_OPERATION_MARKER)
-            ) != _OPERATION_MARKER:
+            if operation_marker is not None and (
+                marker is None or _read_fixed(
+                    self._operation_marker_path, len(_OPERATION_MARKER)
+                ) != _OPERATION_MARKER
+            ):
                 raise SharedStateUnavailableError()
             sidecars = [
                 _regular_file(Path(str(self._db_path) + suffix))
@@ -185,12 +187,12 @@ class SharedTrendsState:
                     with connection:
                         connection.execute("BEGIN IMMEDIATE")
                         self._read_pacing(connection, legacy=True)
+                        if marker is None:
+                            _create_private_file(self._marker_path, _STATE_MARKER)
                         _create_private_file(self._operation_marker_path, _OPERATION_MARKER)
                         connection.execute(_OPERATION_SCHEMA)
                 self._read_pacing(connection)
                 self._read_operation(connection)
-            if not fresh and marker is None:
-                _create_private_file(self._marker_path, _STATE_MARKER)
             if os.name != "nt":
                 self._db_path.chmod(0o600)
                 self._key_path.chmod(0o600)

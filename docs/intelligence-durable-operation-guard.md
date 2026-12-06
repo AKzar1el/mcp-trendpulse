@@ -22,6 +22,9 @@ usable without acquiring a new marker. No increased quota, retry, lease
 expiry or provider request budget. A failure before the wrapped transport
 starts can retire its marker. An unknown started outcome (transport failure,
 unknown HTTP status or undecoded response) deliberately leaves the marker.
+A swallowed transport exception or unknown status also prevents additional
+HTTP starts and cannot be cleared by a normal logical return. A detected
+quota signal prevents further HTTP starts for that logical operation.
 The production thread-local proxy holds it through logical return/error
 classification; standalone internal transport calls cover only the HTTP
 status, not a later unrelated decoding operation. The guard does not
@@ -63,7 +66,9 @@ must not be accessed or modified without separate authorization.
 
 Tests exercise real temporary SQLite instances, concurrent admission,
 actual process exit before transport/after an uncommitted 429/during
-decoding, interrupted migration, wrong-owner recovery, unknown outcomes,
+decoding and between the SQLite finalization mutations and their commit,
+interrupted migration, missing initialization markers, wrong-owner recovery,
+swallowed ambiguous transport failures, unknown outcomes,
 and retained cooldown. No upstream calls, new dependencies, paid services,
 public tools, scheduler, user state or production configuration changes.
 Windows runs the focused suite. This is same-host cooperative safety on

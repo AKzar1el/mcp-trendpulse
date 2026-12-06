@@ -46,8 +46,7 @@ class _ActiveOperation:
     owner: str | None
     started: bool = False
     cooldown: float = 0.0
-    transport_only: bool = False
-    transport_status_known: bool = False
+    uncertain_transport: bool = False
 
 
 class TrendsRequestPacer:
@@ -87,7 +86,9 @@ class TrendsRequestPacer:
             if pending.cooldown:
                 self._cooldown_until = max(self._cooldown_until, self._clock() + pending.cooldown)
             self._pending_completion = None
-            provider_metrics.count("trends_shared_cooldown_reconciled")
+            provider_metrics.count("trends_shared_operation_reconciled")
+            if pending.cooldown:
+                provider_metrics.count("trends_shared_cooldown_reconciled")
         if self._pending_shared_cooldown:
             if state is None:
                 # A failed durable write is not cured by disabling coordination.
@@ -103,7 +104,7 @@ class TrendsRequestPacer:
         return state
 
     @contextmanager
-    def operation(self, *, transport_only: bool = False):
+    def operation(self):
         """Keep durable ownership through logical decoding, not just HTTP return."""
         if getattr(self._operation_local, "active", None) is not None:
             raise SharedStateUnavailableError()
@@ -120,7 +121,7 @@ class TrendsRequestPacer:
             except (SharedStateUnavailableError, OSError, ValueError, sqlite3.DatabaseError):
                 provider_metrics.count("trends_shared_state_reject")
                 raise SharedStateUnavailableError() from None
-            active = _ActiveOperation(state, owner, transport_only=transport_only)
+            active = _ActiveOperation(state, owner)
             self._operation_local.active = active
         completed = False
         try:
@@ -130,7 +131,7 @@ class TrendsRequestPacer:
             try:
                 if active.state is not None and active.owner is not None:
                     known = (active.cooldown > 0 or not active.started
-                             or (completed and (not transport_only or active.transport_status_known)))
+                             or (completed and not active.uncertain_transport))
                     with self._lock:
                         if known:
                             try:
@@ -232,16 +233,21 @@ class TrendsRequestPacer:
         if active is None:
             # Standalone internal transport callers get a transport-scope
             # marker; the production proxy holds the wider logical marker.
-            with self.operation(transport_only=True):
+            with self.operation():
                 return self._send(send_request, *args, **kwargs)
         return self._send(send_request, *args, **kwargs)
 
     def _send(self, send_request: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         active = self._operation_local.active
         with self._lock:
-            if self._clock() < self._cooldown_until:
+            if self._clock() < self._cooldown_until or (active.state is not None and active.cooldown):
                 provider_metrics.count("trends_cooldown_block")
                 raise TrendsCooldownError("Google Trends rate limit cooldown is active")
+            if active.state is not None and active.uncertain_transport:
+                # A library swallowing an earlier ambiguous failure must
+                # not silently start a second request or clear the marker.
+                provider_metrics.count("trends_shared_state_reject")
+                raise SharedStateUnavailableError()
             wait = self._next_request_at - self._clock()
             if wait > 0:
                 self._sleep(wait)
@@ -261,6 +267,7 @@ class TrendsRequestPacer:
             started = self._clock()
             provider_metrics.count("trends_http_request")
             active.started = True
+            active.uncertain_transport = True
             try:
                 response = send_request(*args, **kwargs)
             except Exception:
@@ -272,8 +279,8 @@ class TrendsRequestPacer:
                 self._next_request_at = self._clock() + self._minimum_delay()
 
             status = getattr(response, "status_code", None)
-            active.transport_status_known = type(status) is int and 100 <= status <= 599
-            if not active.transport_status_known:
+            status_known = type(status) is int and 100 <= status <= 599
+            if not status_known:
                 outcome = "unknown_http_status"
             elif status == 429:
                 outcome = "rate_limited"
@@ -285,6 +292,7 @@ class TrendsRequestPacer:
             if status == 429:
                 provider_metrics.count("trends_http_429")
                 self._record_limit_locked(getattr(response, "headers", None))
+            active.uncertain_transport = not status_known
             return response
 
 

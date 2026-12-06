@@ -39,6 +39,7 @@ EVENTS: Final[frozenset[str]] = frozenset(
         "trends_shared_cooldown_persist_failed",
         "trends_shared_cooldown_reconciled",
         "trends_shared_operation_finalize_failed",
+        "trends_shared_operation_reconciled",
         "trends_shared_operation_uncertain",
         "news_feed_request",
         "news_feed_error",

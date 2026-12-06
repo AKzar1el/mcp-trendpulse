@@ -20,7 +20,7 @@ from mcp_trendpulse.shared_state import (
     SharedCooldownError, SharedStateUnavailableError, SharedTrendsState,
 )
 from mcp_trendpulse.trends_rate_control import (
-    InterestResultCache, TrendsCooldownError, TrendsRequestPacer, install_trends_session_pacing,
+    InterestResultCache, TrendsRequestPacer, install_trends_session_pacing,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -266,12 +266,14 @@ def test_explicit_recovery_never_shortens_existing_cooldown(tmp_path):
         state.check_available()
 
 
-@pytest.mark.parametrize("damage", ["missing_marker", "missing_table", "malformed_owner"])
+@pytest.mark.parametrize("damage", ["missing_marker", "missing_base_marker", "missing_table", "malformed_owner"])
 def test_guard_damage_is_not_migrated_or_recreated(tmp_path, damage):
     state = SharedTrendsState(tmp_path)
     state.begin_operation()
     if damage == "missing_marker":
         (tmp_path / ".operation-guard-v1").unlink()
+    elif damage == "missing_base_marker":
+        (tmp_path / ".state-created-v1").unlink()
     else:
         with closing(sqlite3.connect(state._db_path)) as db, db:
             if damage == "missing_table":
@@ -328,3 +330,71 @@ def test_interrupted_legacy_migration_is_not_resumed_automatically(tmp_path):
     with closing(sqlite3.connect(tmp_path / "state.sqlite3")) as db:
         assert db.execute("SELECT * FROM pacing").fetchall() == [(1, 12.0, 34.0)]
         assert db.execute("SELECT name FROM sqlite_master WHERE name='operation_guard'").fetchall() == []
+
+
+
+@pytest.mark.parametrize("outcome", ["exception", "unknown_status"])
+def test_swallowed_ambiguous_transport_cannot_clear_guard_or_start_another_request(tmp_path, outcome):
+    state = SharedTrendsState(tmp_path)
+    first = TrendsRequestPacer(delay_provider=lambda: 0, shared_provider=lambda: state)
+    second = Mock()
+    def transport(**_):
+        if outcome == "exception":
+            raise OSError("ambiguous response")
+        return SimpleNamespace(status_code=None)
+
+    with first.operation():
+        try:
+            first.send(transport)
+        except OSError:
+            pass  # Simulate a library converting the error to an empty result.
+        with pytest.raises(SharedStateUnavailableError):
+            first.send(second)
+    second.assert_not_called()
+    assert state.pending_operation() is not None
+
+
+def test_crash_inside_uncommitted_cooldown_finalization_retains_guard(tmp_path):
+    child("""
+        import os
+        import sys
+        from types import SimpleNamespace
+        from mcp_trendpulse.shared_state import SharedTrendsState
+        from mcp_trendpulse.trends_rate_control import TrendsRequestPacer
+
+        state = SharedTrendsState(sys.argv[1], clock=lambda: 1000.0)
+        pacer = TrendsRequestPacer(
+            delay_provider=lambda: 0, clock=lambda: 1000.0,
+            jitter=lambda: 0, shared_provider=lambda: state,
+        )
+        original = state._connect
+
+        class CrashBeforeCommit:
+            def __init__(self):
+                self.connection = original()
+            def __getattr__(self, name):
+                return getattr(self.connection, name)
+            def commit(self):
+                # Both the cooldown UPDATE and owner DELETE have executed,
+                # but SQLite has not committed the atomic transaction.
+                assert self.connection.execute(
+                    "SELECT cooldown_until FROM pacing"
+                ).fetchone()[0] == 1075.0
+                assert self.connection.execute(
+                    "SELECT COUNT(*) FROM operation_guard"
+                ).fetchone()[0] == 0
+                os._exit(73)
+
+        def transport(**_):
+            state._connect = CrashBeforeCommit
+            return SimpleNamespace(status_code=429, headers={"Retry-After": "75"})
+
+        pacer.send(transport)
+    """, tmp_path)
+    state = SharedTrendsState(tmp_path, clock=lambda: 1001.0)
+    assert state.pending_operation() is not None
+    with closing(sqlite3.connect(state._db_path)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert db.execute("SELECT cooldown_until FROM pacing").fetchone()[0] == 0
+    with pytest.raises(SharedStateUnavailableError):
+        state.begin_operation()
