@@ -13,6 +13,7 @@ from mcp_trendpulse.provider_metrics import ProviderMetrics
 from mcp_trendpulse.shared_state import (
     SharedCooldownError,
     SharedQueueFullError,
+    SharedStateUnavailableError,
     SharedTrendsState,
     get_shared_state,
 )
@@ -412,7 +413,7 @@ def test_failed_fill_releases_lease_for_another_cache_instance(tmp_path):
     assert calls == ["failed", "recovered"]
 
 
-def test_pacer_uses_shared_state_and_preserves_local_fallback(tmp_path, monkeypatch):
+def test_pacer_uses_shared_state_and_rejects_failed_coordination(tmp_path, monkeypatch):
     metrics = ProviderMetrics(log_every=1000)
     monkeypatch.setattr(trends_rate_control, "provider_metrics", metrics)
     now = [1000.0]
@@ -435,9 +436,11 @@ def test_pacer_uses_shared_state_and_preserves_local_fallback(tmp_path, monkeypa
     def broken_shared():
         raise sqlite3.OperationalError("database busy")
 
-    fallback = TrendsRequestPacer(delay_provider=lambda: 0, shared_provider=broken_shared)
-    assert fallback.send(send, "GET", "https://trends.google.com").status_code == 200
-    assert metrics.snapshot()["counters"]["trends_shared_state_fallback"] == 1
+    rejected = TrendsRequestPacer(delay_provider=lambda: 0, shared_provider=broken_shared)
+    with pytest.raises(SharedStateUnavailableError):
+        rejected.send(send, "GET", "https://trends.google.com")
+    assert len(calls) == 1
+    assert metrics.snapshot()["counters"]["trends_shared_state_reject"] == 1
 
 
 def test_shared_state_is_explicit_opt_in(monkeypatch, tmp_path):
@@ -461,7 +464,8 @@ def test_failed_shared_state_initialization_can_recover(monkeypatch, tmp_path, f
         return real_state(directory)
 
     monkeypatch.setattr(shared_state, "SharedTrendsState", initialize)
-    assert get_shared_state() is None
+    with pytest.raises(SharedStateUnavailableError):
+        get_shared_state()
     recovered = get_shared_state()
     assert isinstance(recovered, real_state)
     assert get_shared_state() is recovered

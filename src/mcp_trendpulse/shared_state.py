@@ -15,6 +15,7 @@ import math
 import os
 import secrets
 import sqlite3
+import stat
 import time
 from contextlib import closing, contextmanager
 from functools import lru_cache
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import pandas
+from filelock import FileLock, Timeout as FileLockTimeout
 
 
 logger = logging.getLogger(__name__)
@@ -30,6 +32,65 @@ MAX_PAYLOAD_BYTES = 512 * 1024
 MAX_CACHE_ENTRIES = 256
 MAX_QUEUE_SECONDS = 12.0
 EMPTY_RESULT_TTL_SECONDS = 3.0
+_STATE_MARKER = b"trendpulse-shared-state-v1\n"
+_STATE_SCHEMA = {
+    "pacing": (
+        "CREATE TABLE pacing ("
+        "id INTEGER PRIMARY KEY CHECK(id=1), next_at REAL NOT NULL, cooldown_until REAL NOT NULL)"
+    ),
+    "series": (
+        "CREATE TABLE series ("
+        "key TEXT PRIMARY KEY, expires_at REAL NOT NULL, touched_at REAL NOT NULL, payload TEXT NOT NULL)"
+    ),
+    "inflight": (
+        "CREATE TABLE inflight ("
+        "key TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at REAL NOT NULL)"
+    ),
+}
+
+
+class SharedStateUnavailableError(RuntimeError):
+    """Configured coordination cannot safely authorize another provider request."""
+
+    def __init__(self) -> None:
+        super().__init__("Configured Google Trends shared coordination is unavailable")
+
+
+def _regular_file(path: Path) -> os.stat_result | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise SharedStateUnavailableError()
+    return info
+
+
+def _read_fixed(path: Path, size: int) -> bytes:
+    if _regular_file(path) is None:
+        raise SharedStateUnavailableError()
+    with path.open("rb") as handle:
+        payload = handle.read(size + 1)
+    if len(payload) != size:
+        raise SharedStateUnavailableError()
+    return payload
+
+
+def _create_private_file(path: Path, payload: bytes) -> None:
+    # A failed or interrupted initialization deliberately leaves its marker.
+    # Never remove a prior key, database or marker to recover availability.
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "wb") as stream:
+        if stream.write(payload) != len(payload):
+            raise OSError("Incomplete shared-state initialization")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _checked_time(value: float) -> float:
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        raise SharedStateUnavailableError()
+    return float(value)
 
 
 class SharedCooldownError(RuntimeError):
@@ -55,57 +116,101 @@ class SharedTrendsState:
             raise ValueError("Shared state directory must be absolute and not a symlink")
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._db_path = root / "state.sqlite3"
+        self._key_path = root / "key.bin"
+        self._marker_path = root / ".state-created-v1"
         self._clock = clock
         self._sleep = sleeper
-        self._secret = self._load_secret(root / "key.bin")
-        with self._connection() as connection:
-            connection.execute("PRAGMA journal_mode=WAL")
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS pacing ("
-                "id INTEGER PRIMARY KEY CHECK(id=1), next_at REAL NOT NULL, cooldown_until REAL NOT NULL)"
-            )
-            connection.execute(
-                "INSERT OR IGNORE INTO pacing (id, next_at, cooldown_until) VALUES (1, 0, 0)"
-            )
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS series ("
-                "key TEXT PRIMARY KEY, expires_at REAL NOT NULL, touched_at REAL NOT NULL, payload TEXT NOT NULL)"
-            )
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS inflight ("
-                "key TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at REAL NOT NULL)"
-            )
-        if os.name != "nt":
-            self._db_path.chmod(0o600)
+        lock_path = root / ".state-init.lock"
+        _regular_file(lock_path)
+        # Multiple processes can initialize a genuinely new directory, but
+        # only one may create the key/database pair. Existing state is never
+        # repaired by recreating a missing table, pacing row or key.
+        with FileLock(str(lock_path), timeout=3):
+            database = _regular_file(self._db_path)
+            key = _regular_file(self._key_path)
+            marker = _regular_file(self._marker_path)
+            sidecars = [
+                _regular_file(Path(str(self._db_path) + suffix))
+                for suffix in ("-wal", "-shm", "-journal")
+            ]
+            if marker is not None and _read_fixed(self._marker_path, len(_STATE_MARKER)) != _STATE_MARKER:
+                raise SharedStateUnavailableError()
+            fresh = database is None and key is None and marker is None and not any(sidecars)
+            if fresh:
+                _create_private_file(self._marker_path, _STATE_MARKER)
+                _create_private_file(self._key_path, secrets.token_bytes(32))
+                _create_private_file(self._db_path, b"")
+                database = _regular_file(self._db_path)
+            elif database is None or key is None:
+                raise SharedStateUnavailableError()
+            self._secret = _read_fixed(self._key_path, 32)
+            self._db_identity = (database.st_dev, database.st_ino)
+            with closing(self._open_existing()) as connection:
+                if fresh:
+                    connection.execute("PRAGMA journal_mode=WAL")
+                    with connection:
+                        connection.execute("BEGIN IMMEDIATE")
+                        for statement in _STATE_SCHEMA.values():
+                            connection.execute(statement)
+                        connection.execute("INSERT INTO pacing VALUES (1, 0, 0)")
+                # Read validation only for legacy/existing directories.
+                self._read_pacing(connection)
+            if not fresh and marker is None:
+                _create_private_file(self._marker_path, _STATE_MARKER)
+            if os.name != "nt":
+                self._db_path.chmod(0o600)
+                self._key_path.chmod(0o600)
 
-    @staticmethod
-    def _load_secret(path: Path) -> bytes:
-        if path.is_symlink():
-            raise ValueError("Shared state secret must not be a symlink")
+    def _open_existing(self) -> sqlite3.Connection:
+        # mode=rw is essential: sqlite3.connect(path) silently recreates
+        # a deleted database even on a previously initialized object.
+        connection = sqlite3.connect(
+            self._db_path.as_uri() + "?mode=rw", uri=True, timeout=3, isolation_level=None
+        )
         try:
-            fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(secrets.token_bytes(32))
-        # The winning process may still be writing after another sees EEXIST.
-        secret = b""
-        for _ in range(10):
-            secret = path.read_bytes()
-            if len(secret) == 32:
-                break
-            time.sleep(0.02)
-        if len(secret) != 32:
-            raise ValueError("Shared state key has an invalid size")
-        if os.name != "nt":
-            path.chmod(0o600)
-        return secret
+            connection.execute("PRAGMA trusted_schema=OFF")
+            connection.execute("PRAGMA busy_timeout=3000")
+        except BaseException:
+            connection.close()
+            raise
+        return connection
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(str(self._db_path), timeout=3, isolation_level=None)
-        connection.execute("PRAGMA busy_timeout=3000")
-        return connection
+        database = _regular_file(self._db_path)
+        if (database is None or (database.st_dev, database.st_ino) != self._db_identity
+                or _read_fixed(self._marker_path, len(_STATE_MARKER)) != _STATE_MARKER
+                or not hmac.compare_digest(_read_fixed(self._key_path, 32), self._secret)):
+            raise SharedStateUnavailableError()
+        for suffix in ("-wal", "-shm", "-journal"):
+            _regular_file(Path(str(self._db_path) + suffix))
+        return self._open_existing()
+
+    @staticmethod
+    def _read_pacing(connection: sqlite3.Connection) -> tuple[float, float]:
+        # A partial/corrupt database is not an empty, brand-new state.
+        def canonical(sql):
+            return " ".join(sql.lower().split()).replace(" if not exists ", " ")
+
+        objects = connection.execute(
+            "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
+        ).fetchall()
+        expected = {("table", name, canonical(sql)) for name, sql in _STATE_SCHEMA.items()}
+        if (connection.execute("PRAGMA journal_mode").fetchone()[0] != "wal"
+                or any(not isinstance(sql, str) for _, _, sql in objects)
+                or {(kind, name, canonical(sql)) for kind, name, sql in objects} != expected):
+            raise SharedStateUnavailableError()
+        rows = connection.execute("SELECT id, next_at, cooldown_until FROM pacing LIMIT 2").fetchall()
+        if len(rows) != 1 or rows[0][0] != 1:
+            raise SharedStateUnavailableError()
+        return _checked_time(rows[0][1]), _checked_time(rows[0][2])
+
+    def check_available(self) -> None:
+        """Read the current durable gate without reserving any provider operation."""
+        with self._connection() as connection:
+            connection.execute("BEGIN")
+            _, cooldown_until = self._read_pacing(connection)
+            if cooldown_until > _checked_time(self._clock()):
+                raise SharedCooldownError("Google Trends shared rate limit cooldown")
 
     @contextmanager
     def _connection(self):
@@ -118,13 +223,12 @@ class SharedTrendsState:
 
     def reserve(self, *, delay_seconds: float, max_wait_seconds: float = MAX_QUEUE_SECONDS) -> None:
         """Atomically reserve a future slot before sending an upstream request."""
-        delay = max(0.0, float(delay_seconds))
+        delay = _checked_time(delay_seconds)
+        max_wait_seconds = _checked_time(max_wait_seconds)
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            next_at, cooldown_until = connection.execute(
-                "SELECT next_at, cooldown_until FROM pacing WHERE id=1"
-            ).fetchone()
-            now = self._clock()
+            next_at, cooldown_until = self._read_pacing(connection)
+            now = _checked_time(self._clock())
             if cooldown_until > now:
                 connection.rollback()
                 raise SharedCooldownError("Google Trends shared rate limit cooldown")
@@ -135,25 +239,21 @@ class SharedTrendsState:
                 raise SharedQueueFullError("Google Trends shared rate limit queue full")
             connection.execute(
                 "UPDATE pacing SET next_at=? WHERE id=1",
-                (scheduled + delay,),
+                (_checked_time(scheduled + delay),),
             )
             connection.commit()
 
         if wait > 0:
             self._sleep(wait)
         # A sibling process may have received a 429 after our slot was reserved.
-        with self._connection() as connection:
-            cooldown_until = connection.execute(
-                "SELECT cooldown_until FROM pacing WHERE id=1"
-            ).fetchone()[0]
-        if cooldown_until > self._clock():
-            raise SharedCooldownError("Google Trends shared rate limit cooldown")
+        self.check_available()
 
     def extend_cooldown(self, seconds: float) -> None:
         """Extend, never shorten, the shared cooldown after an upstream quota signal."""
-        until = self._clock() + max(0.0, min(float(seconds), 86_400.0))
+        until = _checked_time(_checked_time(self._clock()) + min(_checked_time(seconds), 86_400.0))
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            self._read_pacing(connection)
             connection.execute(
                 "UPDATE pacing SET cooldown_until=MAX(cooldown_until, ?) WHERE id=1",
                 (until,),
@@ -297,7 +397,7 @@ class SharedTrendsState:
         if encoded is None:
             return False
         lifetime = EMPTY_RESULT_TTL_SECONDS if frame.empty else self._lifetime(key)
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             now = self._clock()
             digest = self._digest(key)
@@ -327,15 +427,19 @@ def _initialize_state(raw_directory: str) -> SharedTrendsState:
     return SharedTrendsState(raw_directory)
 
 
-def _configured_state(raw_directory: str) -> SharedTrendsState | None:
+def _configured_state(raw_directory: str) -> SharedTrendsState:
     try:
         return _initialize_state(raw_directory)
-    except (OSError, ValueError, sqlite3.DatabaseError):
-        logger.warning("Shared Trends state unavailable; using process-local safeguards")
-        return None
+    except (SharedStateUnavailableError, OSError, ValueError, sqlite3.DatabaseError, FileLockTimeout):
+        logger.warning("Configured shared Trends coordination unavailable; refusing new provider work")
+        raise SharedStateUnavailableError() from None
+
+
+def shared_coordination_required() -> bool:
+    return bool(os.environ.get("TRENDPULSE_SHARED_STATE_DIR", "").strip())
 
 
 def get_shared_state() -> SharedTrendsState | None:
-    """Load an opt-in state directory without persisting or logging its value."""
+    """None means explicitly disabled; configured failures raise, never fall back."""
     directory = os.environ.get("TRENDPULSE_SHARED_STATE_DIR", "").strip()
     return _configured_state(directory) if directory else None

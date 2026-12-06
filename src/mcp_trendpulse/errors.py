@@ -55,6 +55,10 @@ class ProviderUnavailableError(ProviderError):
     code = ProviderErrorCode.UNAVAILABLE
 
 
+class ProviderCoordinationUnavailableError(ProviderUnavailableError):
+    """Internal distinction: do not automatically retry unsafe local coordination."""
+
+
 def _status_code(exc: BaseException) -> int | None:
     response = getattr(exc, "response", None)
     candidates = (

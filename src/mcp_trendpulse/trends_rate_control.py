@@ -20,12 +20,15 @@ from time import monotonic, sleep
 from typing import Any
 
 from mcp_trendpulse.config import get_google_trends_delay
-from mcp_trendpulse.errors import ProviderRateLimitError, ProviderTimeoutError
+from mcp_trendpulse.errors import (
+    ProviderCoordinationUnavailableError, ProviderRateLimitError, ProviderTimeoutError,
+)
 from mcp_trendpulse.provider_metrics import provider_metrics
 from mcp_trendpulse.provider_health import source_health
 from mcp_trendpulse.shared_state import (
     SharedCooldownError,
     SharedQueueFullError,
+    SharedStateUnavailableError,
     SharedTrendsState,
     get_shared_state,
 )
@@ -56,6 +59,23 @@ class TrendsRequestPacer:
         self._next_request_at = 0.0
         self._cooldown_until = 0.0
         self._consecutive_limits = 0
+        self._pending_shared_cooldown = 0.0
+
+    def _state_for_admission_locked(self) -> SharedTrendsState | None:
+        state = self._shared_provider()
+        if self._pending_shared_cooldown:
+            if state is None:
+                # A failed durable write is not cured by disabling coordination.
+                raise SharedStateUnavailableError()
+            # Conservatively reapply the full unpersisted cooldown, even if
+            # local time elapsed. This is a local DB repair attempt, not a
+            # provider retry. Do not clear the pending flag until commit.
+            duration = self._pending_shared_cooldown
+            state.extend_cooldown(duration)
+            self._cooldown_until = max(self._cooldown_until, self._clock() + duration)
+            self._pending_shared_cooldown = 0.0
+            provider_metrics.count("trends_shared_cooldown_reconciled")
+        return state
 
     def _minimum_delay(self) -> float:
         delay = float(self._delay_provider())
@@ -96,14 +116,25 @@ class TrendsRequestPacer:
             state = self._shared_provider()
             if state is not None:
                 state.extend_cooldown(cooldown)
-        except (OSError, ValueError, sqlite3.DatabaseError):
-            provider_metrics.count("trends_shared_state_fallback")
+        except (SharedStateUnavailableError, OSError, ValueError, sqlite3.DatabaseError):
+            self._pending_shared_cooldown = max(self._pending_shared_cooldown, cooldown)
+            provider_metrics.count("trends_shared_cooldown_persist_failed")
 
     def ensure_available(self, operation: str) -> None:
         with self._lock:
             if self._clock() < self._cooldown_until:
                 provider_metrics.count("trends_cooldown_block")
                 raise ProviderRateLimitError("google_trends", operation)
+            try:
+                state = self._state_for_admission_locked()
+                if state is not None:
+                    state.check_available()
+            except SharedCooldownError:
+                provider_metrics.count("trends_cooldown_block")
+                raise ProviderRateLimitError("google_trends", operation) from None
+            except (SharedStateUnavailableError, OSError, ValueError, sqlite3.DatabaseError):
+                provider_metrics.count("trends_shared_state_reject")
+                raise ProviderCoordinationUnavailableError("google_trends", operation) from None
 
     def note_rate_limit(self, exc: BaseException) -> None:
         """Handle a 200 response with an embedded quota error, or an unwrapped 429."""
@@ -129,15 +160,15 @@ class TrendsRequestPacer:
             if wait > 0:
                 self._sleep(wait)
             try:
-                state = self._shared_provider()
+                state = self._state_for_admission_locked()
                 if state is not None:
                     state.reserve(delay_seconds=self._minimum_delay())
             except (SharedCooldownError, SharedQueueFullError) as exc:
                 provider_metrics.count("trends_shared_queue_reject")
                 raise TrendsCooldownError("Google Trends shared rate limit queue unavailable") from exc
-            except (OSError, ValueError, sqlite3.DatabaseError):
-                # Preserve local availability while still using the local gate.
-                provider_metrics.count("trends_shared_state_fallback")
+            except (SharedStateUnavailableError, OSError, ValueError, sqlite3.DatabaseError):
+                provider_metrics.count("trends_shared_state_reject")
+                raise SharedStateUnavailableError() from None
             # A stalled unofficial endpoint must not indefinitely monopolize the gate.
             # Explicit timeout=None is also unbounded in requests; normalize it.
             if kwargs.get("timeout") is None:
@@ -303,10 +334,12 @@ class InterestResultCache:
                         # before releasing its lease. Do not fetch it twice.
                         if lease_owner is not None and restored is None:
                             restored = shared.get_series(key)
-                except (OSError, ValueError, sqlite3.DatabaseError):
-                    provider_metrics.count("trends_shared_state_fallback")
-                    restored = None
-                    shared = None
+                except (SharedStateUnavailableError, OSError, ValueError, sqlite3.DatabaseError):
+                    # Cache lookup/lease errors must not bypass shared admission.
+                    # Retain shared/lease_owner so the finalizer can release any
+                    # lease acquired before the failure.
+                    provider_metrics.count("trends_shared_state_reject")
+                    raise ProviderCoordinationUnavailableError("google_trends", name) from None
                 if shared is not None:
                     provider_metrics.count(
                         "trends_shared_cache_hit" if restored is not None else "trends_shared_cache_miss"
@@ -317,7 +350,7 @@ class InterestResultCache:
                         try:
                             if shared.put_series(key, result, owner=lease_owner):
                                 provider_metrics.count("trends_shared_cache_write")
-                        except (OSError, ValueError, sqlite3.DatabaseError):
+                        except (SharedStateUnavailableError, OSError, ValueError, sqlite3.DatabaseError):
                             provider_metrics.count("trends_shared_state_fallback")
                     flight.set_result(result)
                     return result  # Only the shared three-second marker persists.
@@ -336,7 +369,7 @@ class InterestResultCache:
                     try:
                         if shared.put_series(key, result, owner=lease_owner):
                             provider_metrics.count("trends_shared_cache_write")
-                    except (OSError, ValueError, sqlite3.DatabaseError):
+                    except (SharedStateUnavailableError, OSError, ValueError, sqlite3.DatabaseError):
                         provider_metrics.count("trends_shared_state_fallback")
                 flight.set_result(result)
                 return result
@@ -347,7 +380,7 @@ class InterestResultCache:
                 if shared is not None and lease_owner is not None:
                     try:
                         shared.release_series_fill(key, lease_owner)
-                    except (OSError, ValueError, sqlite3.DatabaseError):
+                    except (SharedStateUnavailableError, OSError, ValueError, sqlite3.DatabaseError):
                         provider_metrics.count("trends_shared_state_fallback")
                 with self._lock:
                     self._inflight.pop(key, None)

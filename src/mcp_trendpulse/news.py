@@ -46,6 +46,7 @@ from mcp_trendpulse.config import (
     get_google_trends_delay,
 )
 from mcp_trendpulse.errors import (
+    ProviderCoordinationUnavailableError,
     ProviderError,
     ProviderRateLimitError,
     ProviderUnavailableError,
@@ -58,6 +59,7 @@ from mcp_trendpulse._optional_callbacks import OptionalCallbackPool
 from mcp_trendpulse._safe_export import ExportCleanupError, write_text_export
 from mcp_trendpulse.google_news_safe_decode import decode_google_news_url_pinned
 from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
+from mcp_trendpulse.shared_state import SharedStateUnavailableError, shared_coordination_required
 from mcp_trendpulse.trends_rate_control import (
     install_trends_session_pacing,
     trends_interest_cache,
@@ -332,6 +334,11 @@ class _ThreadLocalTrendsProxy:
         coordinated = bool(getattr(getattr(client, "session", None), "_trendpulse_paced", False))
 
         def provider_call(*args, **kwargs):
+            if not coordinated and shared_coordination_required():
+                # Do not silently drop configured coordination if a library
+                # client no longer exposes the supported session seam.
+                raise ProviderCoordinationUnavailableError("google_trends", name)
+
             def invoke():
                 if coordinated:
                     trends_request_pacer.ensure_available(name)
@@ -344,6 +351,8 @@ class _ThreadLocalTrendsProxy:
                     if coordinated and isinstance(exc, ProviderRateLimitError):
                         trends_request_pacer.note_rate_limit(exc)
                     raise
+                except SharedStateUnavailableError:
+                    raise ProviderCoordinationUnavailableError("google_trends", name) from None
                 except (ValueError, TypeError):
                     raise
                 except Exception as exc:
@@ -399,6 +408,8 @@ def _call_related_queries_with_unavailable_retry(**kwargs):
     """Retry one transient related-query failure with a fresh TrendSpy client."""
     try:
         return tr.related_queries(**kwargs)
+    except ProviderCoordinationUnavailableError:
+        raise  # A local safety rejection is not a transient upstream failure.
     except ProviderUnavailableError:
         if hasattr(_trends_local, "instance"):
             delattr(_trends_local, "instance")
