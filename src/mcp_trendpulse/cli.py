@@ -253,6 +253,7 @@ def watch_evaluate(rule_id, evidence, dry_run):
               help="Save a new UTF-8 preview file without overwriting an existing report.")
 def watch_preview_all(evidence_files, output_format, output_file):
     """Preview all saved watches against supplied matching series without network calls."""
+    from mcp_trendpulse.evidence_json import load_evidence_json
     from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES, WatchStore, evaluate_watch, parse_evidence
 
     try:
@@ -274,7 +275,7 @@ def watch_preview_all(evidence_files, output_format, output_file):
             if len(payload) > MAX_EVIDENCE_BYTES:
                 raise ValueError("Evidence file exceeds 256 KiB")
             try:
-                envelope = json.loads(payload.decode("utf-8"))
+                envelope = load_evidence_json(payload)
             except (UnicodeError, json.JSONDecodeError) as exc:
                 raise ValueError("Evidence must be valid UTF-8 JSON") from exc
             if not isinstance(envelope, dict):
@@ -818,11 +819,16 @@ def rss_review(evidence, review_format, output_file, contains, publisher_breakdo
               help="User-designated earlier schema-v1 RSS headline JSON file.")
 @click.option("--newer", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True,
               help="User-designated later schema-v1 RSS headline JSON file.")
+@click.option("--contains", type=str, default=None,
+              help="Select URLs whose saved title contains this literal text in either capture (case-insensitive).")
+@click.option("--sort-url", is_flag=True, help="Order exact URLs within each status instead of capture order.")
+@click.option("--show-retitles", is_flag=True, help="Include older/newer saved headline pairs in JSON or Markdown.")
+@click.option("--publisher-breakdown", is_flag=True, help="Compare unverified saved publisher labels in each capture.")
 @click.option("--format", "comparison_format", type=click.Choice(["markdown", "json", "csv"]),
               default="markdown", show_default=True)
 @click.option("--output-file", type=click.Path(dir_okay=False, path_type=Path), default=None,
               help="Save report as a new UTF-8 file without overwriting.")
-def rss_compare(older, newer, comparison_format, output_file):
+def rss_compare(older, newer, comparison_format, output_file, contains, sort_url, show_retitles, publisher_breakdown):
     """Compare exact saved Google News URLs without a network or provider request."""
     from mcp_trendpulse.rss_compare import compare_saved_rss_headlines
     from mcp_trendpulse.rss_review import MAX_RSS_EVIDENCE_BYTES
@@ -839,7 +845,8 @@ def rss_compare(older, newer, comparison_format, output_file):
         with newer.open("rb") as handle:
             newer_raw = handle.read(MAX_RSS_EVIDENCE_BYTES + 1)
         report, needs_attention = compare_saved_rss_headlines(
-            older_raw, newer_raw, output_format=comparison_format)
+            older_raw, newer_raw, output_format=comparison_format, contains=contains,
+            sort_url=sort_url, show_retitles=show_retitles, publisher_breakdown=publisher_breakdown)
     except (OSError, ValueError) as exc:
         raise click.ClickException(f"RSS headline comparison failed: {exc}") from exc
     if output_file is None:

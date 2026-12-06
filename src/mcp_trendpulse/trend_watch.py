@@ -19,6 +19,8 @@ from pathlib import Path
 from statistics import fmean, median
 from typing import Any
 
+from mcp_trendpulse.evidence_json import load_evidence_json
+
 
 MAX_EVIDENCE_BYTES = 256 * 1024
 MAX_POINTS = 520
@@ -77,7 +79,7 @@ def parse_evidence(payload: bytes, *, keyword: str, market: str) -> list[tuple[d
     if len(payload) > MAX_EVIDENCE_BYTES:
         raise ValueError("Evidence file exceeds 256 KiB")
     try:
-        envelope = json.loads(payload.decode("utf-8"))
+        envelope = load_evidence_json(payload)
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError("Evidence must be valid UTF-8 JSON") from exc
     if not isinstance(envelope, dict):
