@@ -1,7 +1,7 @@
 """Opt-in, same-host Google Trends request coordination and private numeric cache.
 
-This uses only the Python standard library and pandas, already a TrendPulse
-dependency. It does not coordinate machines without a shared filesystem and
+This uses the Python standard library and the existing pandas and filelock
+dependencies. It does not coordinate machines without a shared filesystem and
 is not an authorization mechanism or a way around Google quotas.
 """
 
@@ -80,7 +80,12 @@ def _create_private_file(path: Path, payload: bytes) -> None:
     # A failed or interrupted initialization deliberately leaves its marker.
     # Never remove a prior key, database or marker to recover availability.
     fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    with os.fdopen(fd, "wb") as stream:
+    try:
+        stream = os.fdopen(fd, "wb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with stream:
         if stream.write(payload) != len(payload):
             raise OSError("Incomplete shared-state initialization")
         stream.flush()
@@ -88,9 +93,15 @@ def _create_private_file(path: Path, payload: bytes) -> None:
 
 
 def _checked_time(value: float) -> float:
-    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+    if type(value) not in (int, float) or value < 0:
         raise SharedStateUnavailableError()
-    return float(value)
+    try:
+        converted = float(value)
+    except OverflowError:
+        raise SharedStateUnavailableError() from None
+    if not math.isfinite(converted):
+        raise SharedStateUnavailableError()
+    return converted
 
 
 class SharedCooldownError(RuntimeError):

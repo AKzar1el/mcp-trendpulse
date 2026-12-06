@@ -48,6 +48,10 @@ can still fail open. No distributed or provider quota guarantee.
 
 Tests use temporary SQLite state, injected transport and storage
 failures, deterministic clocks, concurrency and legacy-state fixtures.
+Real SQLite write contention is exercised, as are actual subprocess exits
+after a committed 429 and after the initialization marker is created.
+Corrupt database bytes and invalid pacing inputs are refused without repair.
+The focused Windows runner includes both shared-state suites.
 No actual user cache or provider accessed. No new dependency, scheduler,
 public tool, paid service or production configuration change. Recovery of
 a lost 429 across process death, electrical power-loss durability,

@@ -2,8 +2,12 @@
 
 import os
 import sqlite3
+import subprocess
+import sys
+import textwrap
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -280,3 +284,118 @@ def test_coordination_rejection_is_not_automatically_retried(monkeypatch):
     with pytest.raises(ProviderCoordinationUnavailableError):
         news._call_related_queries_with_unavailable_retry(keyword="private")
     assert provider.call_count == 1
+
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run_child(code, root, *, expected=0):
+    # Test-owned subprocess and state directory; no provider credentials
+    # or live requests. Match the existing isolated recovery harness.
+    result = subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(code), str(root)],
+        cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        capture_output=True, timeout=30, check=False,
+    )
+    assert result.returncode == expected, result.stderr.decode(errors="replace")[-2000:]
+
+
+def test_real_process_cooldown_commit_survives_abrupt_exit(tmp_path):
+    run_child("""
+        import os
+        import sys
+        from types import SimpleNamespace
+        from mcp_trendpulse.shared_state import SharedTrendsState
+        from mcp_trendpulse.trends_rate_control import TrendsRequestPacer
+
+        shared = SharedTrendsState(sys.argv[1], clock=lambda: 1000.0)
+        pacer = TrendsRequestPacer(
+            delay_provider=lambda: 0, clock=lambda: 1000.0,
+            jitter=lambda: 0, shared_provider=lambda: shared,
+        )
+        result = pacer.send(lambda **_: SimpleNamespace(
+            status_code=429, headers={"Retry-After": "75"}))
+        assert result.status_code == 429
+        os._exit(73)
+    """, tmp_path, expected=73)
+    state = SharedTrendsState(tmp_path, clock=lambda: 1001.0)
+    assert pacing(tmp_path)[0][2] == 1075.0
+    transport = Mock()
+    with pytest.raises(TrendsCooldownError):
+        make_pacer(state, [1001.0]).send(transport)
+    transport.assert_not_called()
+
+
+def test_interrupted_initialization_marker_blocks_restart(tmp_path):
+    run_child("""
+        import os
+        import sys
+        from mcp_trendpulse import shared_state
+
+        original = shared_state._create_private_file
+        def crash_after_marker(path, payload):
+            original(path, payload)
+            if path.name == ".state-created-v1":
+                os._exit(73)
+        shared_state._create_private_file = crash_after_marker
+        shared_state.SharedTrendsState(sys.argv[1])
+    """, tmp_path, expected=73)
+    assert (tmp_path / ".state-created-v1").is_file()
+    assert not (tmp_path / "key.bin").exists()
+    assert not (tmp_path / "state.sqlite3").exists()
+    with pytest.raises(SharedStateUnavailableError):
+        SharedTrendsState(tmp_path)
+    assert not (tmp_path / "state.sqlite3").exists()
+
+
+def test_actual_sqlite_writer_contention_blocks_transport_and_recovers(tmp_path, monkeypatch):
+    state = SharedTrendsState(tmp_path, clock=lambda: 1000.0)
+    pacer = make_pacer(state, [1000.0])
+    original = state._open_existing
+
+    def short_timeout():
+        connection = original()
+        connection.execute("PRAGMA busy_timeout=1")
+        return connection
+
+    monkeypatch.setattr(state, "_open_existing", short_timeout)
+    transport = Mock(return_value=SimpleNamespace(status_code=200))
+    before = pacing(tmp_path)
+    with closing(sqlite3.connect(state._db_path, isolation_level=None)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        try:
+            with pytest.raises(SharedStateUnavailableError):
+                pacer.send(transport)
+        finally:
+            writer.rollback()
+    transport.assert_not_called()
+    assert pacing(tmp_path) == before
+    assert pacer.send(transport).status_code == 200
+    assert transport.call_count == 1
+
+
+def test_corrupt_database_bytes_are_not_replaced_or_repaired(tmp_path, monkeypatch):
+    state = SharedTrendsState(tmp_path)
+    content = b"synthetic unreadable database"
+    state._db_path.write_bytes(content)
+    monkeypatch.setenv("TRENDPULSE_SHARED_STATE_DIR", str(tmp_path))
+    transport = Mock()
+    pacer = make_pacer(state, [1000.0])
+    with pytest.raises(SharedStateUnavailableError):
+        pacer.send(transport)
+    with pytest.raises(SharedStateUnavailableError):
+        get_shared_state()
+    transport.assert_not_called()
+    assert state._db_path.read_bytes() == content
+
+
+@pytest.mark.parametrize("value", [True, float("nan"), float("inf"), -1, 10 ** 400])
+def test_invalid_pacing_input_does_not_change_database(tmp_path, value):
+    state = SharedTrendsState(tmp_path, clock=lambda: 1000.0)
+    before = pacing(tmp_path)
+    with pytest.raises(SharedStateUnavailableError):
+        state.reserve(delay_seconds=value)
+    with pytest.raises(SharedStateUnavailableError):
+        state.extend_cooldown(value)
+    assert pacing(tmp_path) == before

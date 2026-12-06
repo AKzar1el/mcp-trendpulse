@@ -143,3 +143,5 @@ jobs:
           tests/test_article_json_export.py
           tests/test_intelligence_cache_maintenance.py
           tests/test_operational_recovery.py
+          tests/test_shared_state.py
+          tests/test_shared_rate_failure.py
