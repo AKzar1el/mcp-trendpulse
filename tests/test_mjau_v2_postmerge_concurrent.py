@@ -137,10 +137,10 @@ def _multi_process_hub_probe(root, ready, start, results, fetch_count):
     results.put((answer["status"], answer["cache_hit"], answer["requests_attempted"]))
 
 
-def test_singleflight_works_between_separate_processes(tmp_path):
-    # Pytest's Linux import mode can name this module tests.* without making
-    # that package importable to a spawned child. Fork validates independent
-    # POSIX process locking; Windows still verifies real spawn semantics.
+def test_singleflight_works_between_separate_processes(tmp_path, monkeypatch):
+    # Spawn copies sys.path; pytest importlib mode may omit the checkout.
+    # Keep the adjustment scoped to this real cross-process regression.
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
     context = get_context("fork" if "fork" in get_all_start_methods() else "spawn")
     ready, responses = context.Queue(), context.Queue()
     go = context.Event()
