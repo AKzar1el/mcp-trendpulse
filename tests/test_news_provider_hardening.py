@@ -81,6 +81,52 @@ async def test_process_gnews_articles_enforces_requested_period(monkeypatch):
     ]
 
 
+@pytest.mark.parametrize("value", [
+    "0001-01-01T00:00:00+01:00",
+    "9999-12-31T23:59:59-01:00",
+    datetime.fromisoformat("0001-01-01T00:00:00+01:00"),
+    datetime.fromisoformat("9999-12-31T23:59:59-01:00"),
+])
+def test_news_date_normalization_rejects_unrepresentable_utc(value):
+    assert news._parse_news_publish_date(value) is None
+
+
+async def test_process_gnews_articles_recovers_from_unrepresentable_dates(monkeypatch):
+    now = datetime(2026, 9, 20, 12, 0, tzinfo=timezone.utc)
+    fallback = SimpleNamespace(
+        title="Fallback date", text="Useful content",
+        publish_date=datetime.fromisoformat("9999-12-31T23:59:59-01:00"),
+    )
+    valid = SimpleNamespace(title="Valid article", text="Useful content", publish_date=now)
+    undated = SimpleNamespace(title="Undated article", text="Useful content", publish_date=None)
+    download = AsyncMock(side_effect=lambda url: {
+        "https://example.com/fallback": fallback,
+        "https://example.com/undated": undated,
+        "https://example.com/valid": valid,
+    }[url])
+    monkeypatch.setattr(news, "download_article", download)
+
+    result = await news.process_gnews_articles([
+        {"url": "https://example.com/fallback", "published date": "2026-09-20T10:00:00Z"},
+        {"url": "https://example.com/undated", "published date": "0001-01-01T00:00:00+01:00"},
+        {"url": "https://example.com/valid", "published date": "9999-12-31T23:59:59-01:00"},
+    ], nlp=False, period=1, now=now)
+
+    assert result == [fallback, valid]
+    assert fallback.publish_date == datetime(2026, 9, 20, 10, 0, tzinfo=timezone.utc)
+
+
+async def test_process_gnews_articles_rejects_unrepresentable_reference_time(monkeypatch):
+    download = AsyncMock()
+    monkeypatch.setattr(news, "download_article", download)
+    with pytest.raises(ValueError, match="reference time"):
+        await news.process_gnews_articles(
+            [{"url": "https://example.com/valid"}], nlp=False, period=1,
+            now=datetime.fromisoformat("0001-01-01T00:00:00+01:00"),
+        )
+    download.assert_not_awaited()
+
+
 async def test_process_gnews_articles_skips_one_unresolvable_provider_item(monkeypatch):
     valid = SimpleNamespace(
         title="Valid article",

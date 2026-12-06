@@ -61,6 +61,7 @@ def test_rss_review_json_flags_duplicates_and_unknown_metadata_offline(tmp_path)
     {"headlines": [_headline(url="https://example.invalid/rss/articles/z")]},
     {"headlines": [_headline(url="http://news.google.com/rss/articles/x")]},
     {"headlines": [_headline(url="https://news.google.com:abc/rss/articles/x")]},
+    {"headlines": [_headline(url="https://news.google.com:/rss/articles/x")]},
     {"headlines": [_headline(url="https://news.google.com:99999/rss/articles/x")]},
     {"headlines": [_headline(url="https://news.google.com:8080/rss/articles/x")]},
     {"headlines": [_headline(url="https://news.google.com/rss/articles/")]},
@@ -118,6 +119,16 @@ def test_rss_review_rejects_unicode_line_separators_in_labels(
     tmp_path, field, codepoint, output_format
 ):
     # These JSON-valid characters are line breaks in rendered reports.
+    capture = _capture([_headline(**{field: "First" + chr(codepoint) + "Second"})])
+    result = _run(tmp_path, capture, "--format", output_format)
+    assert result.exit_code == 1
+    assert "RSS headline review failed: Invalid saved RSS headline" in result.output
+
+
+@pytest.mark.parametrize("field", ["title", "publisher"])
+@pytest.mark.parametrize("codepoint", [0x80, 0x9B, 0x9D, 0x9F])
+@pytest.mark.parametrize("output_format", ["json", "markdown", "csv"])
+def test_rss_review_rejects_c1_controls_in_labels(tmp_path, field, codepoint, output_format):
     capture = _capture([_headline(**{field: "First" + chr(codepoint) + "Second"})])
     result = _run(tmp_path, capture, "--format", output_format)
     assert result.exit_code == 1

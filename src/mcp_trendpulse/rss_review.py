@@ -8,6 +8,9 @@ from datetime import datetime
 from mcp_trendpulse.brief_audit import _csv_safe
 from mcp_trendpulse.brief_review import _invalid_constant, _markdown_safe, _unique_keys
 from mcp_trendpulse.evidence_json import load_evidence_json
+from mcp_trendpulse.rss_evidence_validation import (
+    RSS_PUBLISHER_MAX_LENGTH, RSS_TITLE_MAX_LENGTH, RSS_URL_MAX_LENGTH, is_valid_rss_text,
+)
 from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
 
 MAX_RSS_EVIDENCE_BYTES = 1024 * 1024
@@ -17,13 +20,7 @@ MAX_RSS_HEADLINES = 100
 def _text(value, field, *, max_length, optional=False):
     if value is None and optional:
         return None
-    if not isinstance(value, str) or not value.strip() or len(value) > max_length:
-        raise ValueError(f"Invalid saved RSS headline {field}")
-    # JSON also permits line separators that would split rendered report rows.
-    # Escaped lone UTF-16 surrogates cannot be emitted as UTF-8.
-    if any(ord(character) < 32 or ord(character) == 127
-           or ord(character) in (0x85, 0x2028, 0x2029)
-           or 0xD800 <= ord(character) <= 0xDFFF for character in value):
+    if not is_valid_rss_text(value, max_length=max_length):
         raise ValueError(f"Invalid saved RSS headline {field}")
     return value
 
@@ -104,15 +101,15 @@ def review_saved_rss_headlines(raw, *, output_format="markdown", contains=None,
     for position, item in enumerate(headlines, 1):
         if not isinstance(item, dict):
             raise ValueError(f"Invalid saved RSS headline #{position}")
-        title = _text(item.get("title"), "title", max_length=500)
-        url = _text(item.get("url"), "url", max_length=2048)
+        title = _text(item.get("title"), "title", max_length=RSS_TITLE_MAX_LENGTH)
+        url = _text(item.get("url"), "url", max_length=RSS_URL_MAX_LENGTH)
         if not is_google_news_rss_url(url):
             raise ValueError(f"Invalid saved RSS headline URL #{position}")
         publisher = item.get("publisher")
         if publisher == "":
             publisher = None
         else:
-            publisher = _text(publisher, "publisher", max_length=200, optional=True)
+            publisher = _text(publisher, "publisher", max_length=RSS_PUBLISHER_MAX_LENGTH, optional=True)
         publish_date = _date(item.get("publish_date"))
         missing_publishers += publisher is None
         missing_dates += publish_date is None
