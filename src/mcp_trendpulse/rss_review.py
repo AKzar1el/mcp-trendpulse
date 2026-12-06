@@ -19,10 +19,10 @@ def _text(value, field, *, max_length, optional=False):
         return None
     if not isinstance(value, str) or not value.strip() or len(value) > max_length:
         raise ValueError(f"Invalid saved RSS headline {field}")
-    # JSON also permits line separators that would split rendered report rows.
+    # Reject C0/C1 controls and line separators before rendering report rows.
     # Escaped lone UTF-16 surrogates cannot be emitted as UTF-8.
-    if any(ord(character) < 32 or ord(character) == 127
-           or ord(character) in (0x85, 0x2028, 0x2029)
+    if any(ord(character) < 32 or 0x7F <= ord(character) <= 0x9F
+           or ord(character) in (0x2028, 0x2029)
            or 0xD800 <= ord(character) <= 0xDFFF for character in value):
         raise ValueError(f"Invalid saved RSS headline {field}")
     return value
