@@ -53,6 +53,7 @@ from mcp_trendpulse.errors import (
 )
 from mcp_trendpulse.provider_metrics import provider_metrics
 from mcp_trendpulse._blocking_workers import run_worker_with_slot
+from mcp_trendpulse._optional_callbacks import OptionalCallbackPool
 from mcp_trendpulse.google_news_safe_decode import decode_google_news_url_pinned
 from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
 from mcp_trendpulse.trends_rate_control import (
@@ -558,7 +559,8 @@ ARTICLE_MAX_HTML_BYTES = 5 * 1024 * 1024
 ARTICLE_PROCESS_CONCURRENCY = 4
 ARTICLE_PROGRESS_CALLBACK_TIMEOUT_SECONDS = 5
 ARTICLE_PROGRESS_MAX_ACTIVE_TASKS = 4
-_article_progress_tasks: set[asyncio.Task] = set()
+_article_progress_pool = OptionalCallbackPool()
+_article_progress_tasks = _article_progress_pool.tasks
 ARTICLE_PREFLIGHT_TIMEOUT_SECONDS = 10
 ARTICLE_PREFLIGHT_MAX_ACTIVE_WORKERS = 4
 _ARTICLE_PREFLIGHT_WORKER_SLOTS = threading.BoundedSemaphore(ARTICLE_PREFLIGHT_MAX_ACTIVE_WORKERS)
@@ -1122,28 +1124,14 @@ async def _enrich_article_nlp(
         article.keywords = keywords
 
 
-def _finish_article_progress_task(task: asyncio.Task) -> None:
-    _article_progress_tasks.discard(task)
-    if not task.cancelled():
-        task.exception()  # Consume late failures from a client that ignores cancellation.
-
-
 async def _report_article_progress_with_deadline(
     callback: ProgressCallback, completed: int, total: int
 ) -> None:
-    if len(_article_progress_tasks) >= ARTICLE_PROGRESS_MAX_ACTIVE_TASKS:
-        raise TimeoutError("Article progress callback capacity exhausted")
-    task = asyncio.create_task(callback(completed, total))
-    _article_progress_tasks.add(task)
-    task.add_done_callback(_finish_article_progress_task)
-    try:
-        done, _ = await asyncio.wait((task,), timeout=ARTICLE_PROGRESS_CALLBACK_TIMEOUT_SECONDS)
-        if not done:
-            raise TimeoutError("Article progress callback exceeded its deadline")
-        task.result()
-    finally:
-        if not task.done():
-            task.cancel()
+    await _article_progress_pool.call(
+        lambda: callback(completed, total),
+        limit=ARTICLE_PROGRESS_MAX_ACTIVE_TASKS,
+        timeout=ARTICLE_PROGRESS_CALLBACK_TIMEOUT_SECONDS,
+    )
 
 
 async def process_gnews_articles(

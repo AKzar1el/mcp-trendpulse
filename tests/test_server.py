@@ -337,14 +337,14 @@ async def test_article_tools_skip_zero_zero_progress_for_empty_results(monkeypat
 class StalledSamplingContext(MockSamplingContext):
     def __init__(self):
         super().__init__()
-        self.cancelled = False
+        self.cancelled = asyncio.Event()
 
     async def sample(self, prompt):
         self.sample_calls += 1
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
-            self.cancelled = True
+            self.cancelled.set()
             raise
 
 
@@ -473,7 +473,9 @@ async def test_summarize_articles_bounds_stalled_client_sampling(monkeypatch):
     await asyncio.wait_for(server.summarize_articles([article], ctx), timeout=0.25)
 
     assert ctx.sample_calls == 1
-    assert ctx.cancelled is True
+    # Cancellation is requested before return but acknowledged asynchronously.
+    # Check actual acknowledgement independently of the caller's deadline.
+    await asyncio.wait_for(ctx.cancelled.wait(), timeout=1)
     assert article.summary == "NLP summary"
     assert article.nlp_calls == 1
 
@@ -965,3 +967,75 @@ async def test_get_categories_filters_and_paginates(mcp_server):
             assert cats == [{"id": 485, "name": "Search Engines"}]
 
 
+
+
+
+async def test_sampling_child_cancellation_falls_back_to_local_summary():
+    class CancellingSamplingContext(MockSamplingContext):
+        async def sample(self, prompt):
+            raise asyncio.CancelledError()
+
+    article = SummarizableMockArticle()
+    await server.summarize_articles([article], CancellingSamplingContext())
+    assert article.summary == "NLP summary"
+    assert article.nlp_calls == 1
+
+
+async def test_sampling_parent_cancellation_still_propagates():
+    entered, cancelled = asyncio.Event(), asyncio.Event()
+
+    class WaitingContext(MockSamplingContext):
+        async def sample(self, prompt):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+    article = SummarizableMockArticle()
+    task = asyncio.create_task(server.summarize_articles([article], WaitingContext()))
+    await asyncio.wait_for(entered.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.wait_for(cancelled.wait(), 2)
+    assert article.nlp_calls == 0
+
+
+@pytest.mark.parametrize("empty", [True, False])
+async def test_stalled_sampling_diagnostics_are_bounded_and_do_not_leak(monkeypatch, empty):
+    release = asyncio.Event()
+    entered = asyncio.Event()
+    messages = []
+
+    class StalledDiagnosticContext(MockSamplingContext):
+        async def warning(self, message):
+            await self.debug(message)
+
+        async def debug(self, message):
+            messages.append(message)
+            entered.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                await release.wait()
+
+    ctx = StalledDiagnosticContext(error=None if empty else RuntimeError("private-token-sentinel"))
+    monkeypatch.setattr(server, "ARTICLE_DIAGNOSTIC_TIMEOUT_SECONDS", 0.02)
+    monkeypatch.setattr(server, "ARTICLE_DIAGNOSTIC_MAX_INFLIGHT", 1)
+    article = SummarizableMockArticle()
+    try:
+        await asyncio.wait_for(server.summarize_articles([article], ctx, report_progress=False), 2)
+        assert entered.is_set()
+        assert article.summary == "NLP summary"
+        assert len(server._diagnostic_pool.tasks) == 1
+        assert await server.llm_summarize_article(MockArticle(), ctx) is False
+        assert len(messages) == 1
+        assert "private-token-sentinel" not in messages[0]
+    finally:
+        release.set()
+        await asyncio.wait_for(
+            asyncio.gather(*tuple(server._diagnostic_pool.tasks), return_exceptions=True), 2
+        )
+        await asyncio.sleep(0)
+    assert not server._diagnostic_pool.tasks
