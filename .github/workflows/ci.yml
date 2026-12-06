@@ -111,9 +111,13 @@ jobs:
       - name: Smoke test built wheel
         run: |
           SMOKE_VENV="${RUNNER_TEMP}/mcp-trendpulse-wheel-smoke"
+          SMOKE_REQUIREMENTS="${RUNNER_TEMP}/trendpulse-wheel-requirements.txt"
+          uv export --frozen --no-dev --no-emit-project --output-file "$SMOKE_REQUIREMENTS"
           uv venv --python 3.12 "$SMOKE_VENV"
-          uv pip install --python "$SMOKE_VENV/bin/python" dist/*.whl
-          "$SMOKE_VENV/bin/python" -c "import mcp_trendpulse"
+          uv pip sync --require-hashes --python "$SMOKE_VENV/bin/python" "$SMOKE_REQUIREMENTS"
+          uv pip install --no-deps --python "$SMOKE_VENV/bin/python" dist/*.whl
+          uv pip check --python "$SMOKE_VENV/bin/python"
+          "$SMOKE_VENV/bin/python" -I scripts/verify_packaged_contracts.py
           "$SMOKE_VENV/bin/python" scripts/audit_release_dependencies.py --mode wheel-smoke
 
   windows-recovery:
