@@ -44,6 +44,37 @@ async def test_get_trending_terms_sorts_abbreviated_volumes_without_normalizing_
     assert [trend["volume"] for trend in result] == ["1B", "5.2M", "900K", "500K+", "1200"]
 
 
+async def test_compact_trending_terms_only_access_returned_fields():
+    class CompactTrend:
+        def __init__(self, keyword, volume):
+            self.keyword = keyword
+            self.volume = volume
+
+        def __copy__(self):
+            raise AssertionError("Compact responses must not copy provider objects")
+
+        @property
+        def news(self):
+            raise AssertionError("Compact responses must not inspect nested news")
+
+    trends = [
+        CompactTrend("first &amp; second", "2K+"),
+        CompactTrend("invalid volume", "unknown"),
+        CompactTrend("largest", "1M"),
+        CompactTrend("equal volume", "2000"),
+        CompactTrend("&nbsp;", "3M"),
+    ]
+    with patch.object(news.tr, "trending_now_by_rss", return_value=trends):
+        result = await news.get_trending_terms()
+
+    assert result == [
+        {"keyword": "largest", "volume": "1M"},
+        {"keyword": "first & second", "volume": "2K+"},
+        {"keyword": "equal volume", "volume": "2000"},
+    ]
+    assert trends[0].keyword == "first &amp; second"
+
+
 async def test_get_trending_terms_decodes_provider_keyword_html_entities():
     trends = [SimpleNamespace(keyword="mcdonald&apos;s", volume="2K+")]
 
@@ -129,6 +160,15 @@ async def test_get_trending_terms_full_data_decodes_nested_provider_display_text
         "https://[invalid/story",
         "https://example.com/has space",
         "https://example.com\\@evil.test/story",
+        "https://example.com:/story",
+        "https://example.com:abc/story",
+        "https://example.com:65536/story",
+        "https://example.com:0/story",
+        "https://[2001:db8::1]junk:443/story",
+        "https://example.com/story\u007f",
+        "https://example.com/story\u0080",
+        "https://example.com/story\ud800",
+        "\nhttps://example.com/story",
     ],
 )
 async def test_get_trending_terms_full_data_filters_unsafe_nested_news_urls(unsafe_url):

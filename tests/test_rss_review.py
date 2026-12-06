@@ -61,6 +61,7 @@ def test_rss_review_json_flags_duplicates_and_unknown_metadata_offline(tmp_path)
     {"headlines": [_headline(url="https://example.invalid/rss/articles/z")]},
     {"headlines": [_headline(url="http://news.google.com/rss/articles/x")]},
     {"headlines": [_headline(url="https://news.google.com:abc/rss/articles/x")]},
+    {"headlines": [_headline(url="https://news.google.com:/rss/articles/x")]},
     {"headlines": [_headline(url="https://news.google.com:99999/rss/articles/x")]},
     {"headlines": [_headline(url="https://news.google.com:8080/rss/articles/x")]},
     {"headlines": [_headline(url="https://news.google.com/rss/articles/")]},

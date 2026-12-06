@@ -219,6 +219,40 @@ async def test_trending_feeds_ignore_unsafe_provider_news_urls(monkeypatch, fetc
     assert [item["url"] for item in result[0]["news"]] == ["https://example.com/story"]
 
 
+@pytest.mark.parametrize("fetch", [news.get_ranked_trends, news.get_top_trends])
+@pytest.mark.parametrize("malformed", [
+    "https://example.com:/story",
+    "https://example.com:abc/story",
+    "https://example.com:65536/story",
+    "https://example.com:0/story",
+    "https://[2001:db8::1]junk:443/story",
+    "https://example.com/story\u007f",
+    "https://example.com/story\u0080",
+    "https://example.com/story\ud800",
+    "\nhttps://example.com/story",
+])
+async def test_trending_feeds_reject_malformed_links_and_keep_valid_context(monkeypatch, fetch, malformed):
+    valid_url = "https://example.com:8443/story?topic=AI#section"
+    bad = SimpleNamespace(title="Malformed", url=malformed)
+    good = SimpleNamespace(title="Valid", url=valid_url, picture=malformed)
+    trend = SimpleNamespace(
+        keyword="topic", volume=100, volume_growth_pct=5,
+        started_timestamp=[], started=None, link=malformed, picture=malformed,
+        news=[bad, good],
+    )
+    monkeypatch.setattr(news, "_call_trends_async", AsyncMock(return_value=[trend]))
+
+    result = await fetch(limit=1)
+
+    assert len(result) == 1
+    assert [item["url"] for item in result[0]["news"]] == [valid_url]
+    assert result[0]["news"][0]["picture"] is None
+    if fetch is news.get_top_trends:
+        assert result[0]["link"] is None
+        assert result[0]["picture"] is None
+    assert trend.link == trend.picture == good.picture == bad.url == malformed
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fetch", [news.get_ranked_trends, news.get_top_trends])
 @pytest.mark.parametrize(

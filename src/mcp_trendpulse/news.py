@@ -52,6 +52,9 @@ from mcp_trendpulse.errors import (
 )
 from mcp_trendpulse.provider_metrics import provider_metrics
 from mcp_trendpulse.google_news_safe_decode import decode_google_news_url_pinned
+from mcp_trendpulse.rss_evidence_validation import (
+    RSS_PUBLISHER_MAX_LENGTH, RSS_TITLE_MAX_LENGTH, RSS_URL_MAX_LENGTH, is_valid_rss_text,
+)
 from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
 from mcp_trendpulse.trends_rate_control import (
     install_trends_session_pacing,
@@ -166,16 +169,28 @@ def _provider_identity_text(value: object) -> str | None:
 
 def _provider_web_link(value: object) -> str | None:
     """Expose only ordinary web links from optional provider metadata."""
+    # Check before stripping or parsing: URL parsers can silently discard controls.
+    if not isinstance(value, str) or any(
+        ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or 0xD800 <= ord(char) <= 0xDFFF
+        for char in value
+    ):
+        return None
     link = _provider_identity_text(value)
     if link is None or "\\" in link or any(char.isspace() for char in link):
         return None
     try:
         parsed = urlsplit(link)
+        port = parsed.port
+        authority = parsed.netloc
+        bracket_suffix = authority.partition("]")[2] if authority.startswith("[") else ""
         if (
             parsed.scheme not in ("http", "https")
             or not parsed.hostname
             or parsed.username is not None
             or parsed.password is not None
+            or port == 0
+            or authority.endswith(":")
+            or (bracket_suffix and not bracket_suffix.startswith(":"))
         ):
             return None
     except ValueError:
@@ -1211,6 +1226,8 @@ async def process_gnews_articles(
         return []
 
     reference_now = _parse_news_publish_date(now) if now is not None else datetime.now(timezone.utc)
+    if reference_now is None:
+        raise ValueError("News reference time cannot be represented in UTC.")
     cutoff = reference_now - timedelta(days=period) if period is not None else None
     semaphore = asyncio.Semaphore(max(1, max_concurrency))
     progress_lock = asyncio.Lock()
@@ -1315,9 +1332,13 @@ async def _rss_headlines_from_feed(
     now: Optional[datetime] = None,
 ) -> list[dict[str, object]]:
     """Convert a Google News RSS feed to dated, explicitly limited metadata."""
+    reference_now = _parse_news_publish_date(now) if now is not None else None
+    if now is not None and reference_now is None:
+        raise ValueError("News reference time cannot be represented in UTC.")
     client = _new_google_news(period, max_results)
     items = await _call_google_news_async(client, method, *((query,) if query is not None else ()))
-    reference_now = _parse_news_publish_date(now) if now is not None else datetime.now(timezone.utc)
+    if reference_now is None:
+        reference_now = datetime.now(timezone.utc)
     cutoff = reference_now - timedelta(days=period)
     result: list[dict[str, object]] = []
     seen: set[str] = set()
@@ -1326,20 +1347,23 @@ async def _rss_headlines_from_feed(
             continue
         title = _decode_provider_text(item.get("title"))
         link = item.get("url")
-        if not isinstance(title, str) or not title.strip() or not isinstance(link, str):
+        if not is_valid_rss_text(title, max_length=RSS_TITLE_MAX_LENGTH) or not isinstance(link, str):
             continue
-        if not is_google_news_rss_url(link) or link in seen:
+        if len(link) > RSS_URL_MAX_LENGTH or not is_google_news_rss_url(link) or link in seen:
             continue
         published = _parse_news_publish_date(item.get("published date"))
         if published is None or not cutoff <= published <= reference_now:
             continue
         publisher = item.get("publisher")
         publisher_name = publisher.get("title") if isinstance(publisher, dict) else None
+        publisher_name = _decode_provider_text(publisher_name)
+        if not is_valid_rss_text(publisher_name, max_length=RSS_PUBLISHER_MAX_LENGTH):
+            publisher_name = None
         result.append({
             "title": title.strip(),
             "url": link,
             "publish_date": published.isoformat(),
-            "meta_site_name": _decode_provider_text(publisher_name) if isinstance(publisher_name, str) else None,
+            "meta_site_name": publisher_name,
             "meta_data": {
                 "content_level": "rss_headline_only",
                 "source": "google_news_rss",
@@ -1541,12 +1565,18 @@ async def get_trending_terms(geo: str = "US", full_data: bool = False) -> list[d
     for trend in trends:
         volume = getattr(trend, "volume", None)
         keyword = _decode_provider_text(getattr(trend, "keyword", None))
-        if (
-            _provider_identity_text(keyword) is None
-            or not isinstance(volume, str)
-            or parse_trending_volume(volume) == _INVALID_TREND_VOLUME
-        ):
+        if _provider_identity_text(keyword) is None or not isinstance(volume, str):
             continue
+        parsed_volume = parse_trending_volume(volume)
+        if parsed_volume == _INVALID_TREND_VOLUME:
+            continue
+        valid_trends.append((parsed_volume, keyword, volume, trend))
+    valid_trends.sort(key=lambda item: item[0], reverse=True)
+    if not full_data:
+        return [{"keyword": keyword, "volume": volume} for _, keyword, volume, _ in valid_trends]
+
+    normalized_trends = []
+    for _, keyword, _, trend in valid_trends:
         # Cached provider objects may be returned again; normalize copies only.
         normalized_trend = copy.copy(trend)
         normalized_trend.keyword = keyword
@@ -1576,11 +1606,8 @@ async def get_trending_terms(geo: str = "US", full_data: bool = False) -> list[d
             valid_articles.append(normalized_article)
         if hasattr(normalized_trend, "news"):
             normalized_trend.news = valid_articles
-        valid_trends.append(normalized_trend)
-    trends = sorted(valid_trends, key=lambda trend: parse_trending_volume(trend.volume), reverse=True)
-    if not full_data:
-        return [{"keyword": trend.keyword, "volume": trend.volume} for trend in trends]
-    return trends
+        normalized_trends.append(normalized_trend)
+    return normalized_trends
 
 
 def save_article_to_json(
@@ -1885,7 +1912,11 @@ def _parse_news_publish_date(value: object) -> Optional[datetime]:
 
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+    try:
+        return parsed.astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        # A valid local datetime can still fall outside the representable UTC range.
+        return None
 
 
 def _comparison_keywords(keyword: str | list[str]) -> list[str]:
