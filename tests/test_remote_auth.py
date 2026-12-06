@@ -1,10 +1,21 @@
 import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
 from threading import Barrier, Lock
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
+import jwt
 import pytest
+import uvicorn
 from fastmcp.server.auth import RemoteAuthProvider
 from fastmcp.server.auth.providers.jwt import JWTVerifier, RSAKeyPair
 from mcp.types import LATEST_PROTOCOL_VERSION
@@ -13,6 +24,7 @@ from starlette.testclient import TestClient
 
 import mcp_trendpulse.asgi as asgi_module
 from mcp_trendpulse import digestseo, hosted
+from mcp_trendpulse._transport_log_privacy import transport_log_privacy
 from mcp_trendpulse.asgi import create_app
 from mcp_trendpulse.auth import build_remote_auth_provider
 from mcp_trendpulse.config import (
@@ -421,3 +433,154 @@ def test_disabled_auth_cannot_forward_raw_bearer_to_private_context(monkeypatch)
     assert payload.get("error") or payload["result"].get("isError")
     assert not calls
     assert "synthetic-unverified" not in json.dumps(payload)
+
+
+def _run_loopback_auth_child(public_key_file, port_file, interrupted_file):
+    """Test-only child: real HTTP and auth, entirely synthetic provider work."""
+    public_key = Path(public_key_file).read_text(encoding="utf-8")
+    provider = static_remote_auth(SimpleNamespace(public_key=public_key))
+    asgi_module.build_remote_auth_provider = lambda settings: provider if settings.mode == "clerk" else None
+    trends = SimpleNamespace(provider_id="offline", get_related_queries=AsyncMock(return_value={}))
+    hosted.get_provider_set = lambda: SimpleNamespace(trends=trends)
+
+    def fake_context(*, url, authorization, project_id, keywords, days):
+        # Independently validate the forwarded credential as the downstream
+        # service would. Never make a real DigestSEO or Clerk request.
+        claims = jwt.decode(
+            authorization.removeprefix("Bearer "), public_key,
+            algorithms=["RS256"], audience=AUDIENCE, issuer=ISSUER,
+        )
+        if project_id == "project_interrupt":
+            Path(interrupted_file).write_text("started", encoding="utf-8")
+            time.sleep(60)
+            raise AssertionError("Interrupted test request should not finish")
+        connection = digestseo.get_http_request().client
+        assert connection is not None
+        return {
+            "project": {
+                "id": project_id,
+                "name": "SYNTHETIC_CONTEXT_" + claims["sub"],
+                "origin": f"https://example.test/fixture-port-{connection.port}",
+            },
+            "gsc": {"available": False, "metrics": []},
+        }
+
+    digestseo._post_context_sync = fake_context
+    settings = RemoteHttpSettings(path="/mcp", allowed_hosts=("127.0.0.1:*",), allowed_origins=())
+    app = create_app(settings, clerk_settings())
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(128)
+        port = listener.getsockname()[1]
+        Path(port_file).write_text(str(port), encoding="utf-8")
+        with transport_log_privacy():
+            uvicorn.Server(uvicorn.Config(
+                app, host="127.0.0.1", port=port, http="h11",
+                access_log=False, use_colors=False, log_level="warning",
+            )).run(sockets=[listener])
+
+
+@contextmanager
+def _loopback_auth_process(tmp_path, public_key_file, suffix):
+    root = Path(__file__).resolve().parents[1]
+    port_file = tmp_path / f"port-{suffix}"
+    interrupted_file = tmp_path / f"interrupted-{suffix}"
+    stderr = tmp_path / f"stderr-{suffix}.log"
+    program = (
+        "import runpy,sys; "
+        "runpy.run_path(sys.argv[1])['_run_loopback_auth_child'](sys.argv[2],sys.argv[3],sys.argv[4])"
+    )
+    env = dict(os.environ)
+    env.update({
+        "PYTHONPATH": str(root / "src"),
+        "TRENDPULSE_AUTH_MODE": "disabled",
+        "TRENDPULSE_DIGESTSEO_CONTEXT_URL": "https://example.test/synthetic-context",
+    })
+    with stderr.open("wb") as error_log:
+        child = subprocess.Popen(
+            [sys.executable, "-u", "-c", program, str(Path(__file__).resolve()),
+             str(public_key_file), str(port_file), str(interrupted_file)],
+            cwd=root, env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=error_log,
+        )
+        try:
+            base_url = None
+            deadline = time.monotonic() + 60
+            with httpx.Client(trust_env=False, timeout=1) as probe:
+                while time.monotonic() < deadline and child.poll() is None:
+                    if port_file.exists():
+                        value = port_file.read_text(encoding="utf-8")
+                        if value.isdigit():
+                            candidate = f"http://127.0.0.1:{value}"
+                            try:
+                                if probe.get(candidate + "/health").status_code == 200:
+                                    base_url = candidate
+                                    break
+                            except httpx.TransportError:
+                                pass
+                    time.sleep(0.1)
+            assert base_url is not None, (
+                f"Test-only HTTP child failed to start (exit={child.poll()}): "
+                + stderr.read_text(encoding="utf-8", errors="replace")[-1500:]
+            )
+            yield child, base_url, interrupted_file
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=10)
+
+
+def test_real_authenticated_http_connection_reuse_and_abrupt_recovery(tmp_path):
+    key_pair = RSAKeyPair.generate()
+    public_key_file = tmp_path / "synthetic-public.pem"
+    public_key_file.write_text(key_pair.public_key, encoding="utf-8")
+    alice = _signed_token(key_pair, "alice")
+    bob = _signed_token(key_pair, "bob")
+    refreshed = _signed_token(key_pair, "alice", expires_in_seconds=7200)
+    expired = _signed_token(key_pair, "alice", expires_in_seconds=-3600)
+
+    with _loopback_auth_process(tmp_path, public_key_file, "first") as (child, url, interrupted):
+        with httpx.Client(
+            base_url=url, trust_env=False, timeout=20,
+            limits=httpx.Limits(max_connections=1, max_keepalive_connections=1),
+        ) as client:
+            first = _call_context(client, alice)
+            second = _call_context(client, bob)
+            _assert_private_success(first, "SYNTHETIC_CONTEXT_alice", "SYNTHETIC_CONTEXT_bob")
+            _assert_private_success(second, "SYNTHETIC_CONTEXT_bob", "SYNTHETIC_CONTEXT_alice")
+            first_port = re.search(r"fixture-port-(\d+)", first.text)
+            second_port = re.search(r"fixture-port-(\d+)", second.text)
+            assert first_port and second_port and first_port.group(1) == second_port.group(1)
+            assert _call_context(client, None).status_code == 401
+            assert _call_context(client, expired).status_code == 401
+            # Interrupt one authenticated request inside the synthetic downstream
+            # operation. The caller must observe failure rather than a replay.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(
+                    _rpc, client, "tools/call",
+                    {"name": "find_seo_opportunities", "arguments": {
+                        "seed_keyword": "seo", "project_id": "project_interrupt",
+                    }},
+                    token=alice,
+                )
+                deadline = time.monotonic() + 12
+                while not interrupted.exists() and not future.done() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                assert interrupted.exists(), "Synthetic downstream operation did not start"
+                child.kill()
+                assert child.wait(timeout=10) != 0
+                with pytest.raises(httpx.TransportError):
+                    future.result(timeout=10)
+
+    # A new process on a fresh isolated endpoint starts without any previous
+    # session/connection state. A forged session ID cannot replace credentials.
+    with _loopback_auth_process(tmp_path, public_key_file, "second") as (_, url, interrupted):
+        with httpx.Client(base_url=url, trust_env=False, timeout=15) as client:
+            assert _call_context(
+                client, None, extra_headers=[("mcp-session-id", "synthetic-stale-session")],
+            ).status_code == 401
+            assert _call_context(client, expired).status_code == 401
+            _assert_private_success(
+                _call_context(client, refreshed), "SYNTHETIC_CONTEXT_alice", "SYNTHETIC_CONTEXT_bob",
+            )
+            assert not interrupted.exists()

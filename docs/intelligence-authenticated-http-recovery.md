@@ -45,10 +45,18 @@ headers, a refreshed bearer, reconstruction of the ASGI lifespan/session
 manager, exact project matching and the disabled-auth boundary. Windows CI
 includes the focused auth/context suite.
 
-This is an isolated development checkpoint. The in-process TestClient
-exercises protocol and authentication semantics, not actual TCP keep-alive,
-abrupt process termination, real Clerk/JWKS rotation or remote proxy
-configuration. DigestSEO remains the authority for project ownership and
+The additional loopback regression launches disposable Uvicorn children
+with synthetic RSA credentials and independently validates the forwarded
+bearer in a fake downstream operation. It checks TCP keep-alive by comparing
+the actual client port across different authenticated users, kills a child
+inside an in-flight operation, and requires a transport failure rather
+than silent success or automatic replay. A fresh process on an isolated
+endpoint refuses unauthenticated, forged-session and expired requests,
+then accepts a refreshed credential. Children are killed and reaped in
+finally blocks.
+
+This is an isolated development checkpoint, not a same-address failover,
+proxy/load-balancer or live Clerk/JWKS rotation test. DigestSEO remains the authority for project ownership and
 authorization; matching project IDs does not independently prove ownership.
 No real provider, Clerk or DigestSEO calls, production deployment, paid
 services or new dependencies. Full locked-matrix verification remains required.
