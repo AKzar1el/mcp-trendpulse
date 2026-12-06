@@ -24,3 +24,11 @@ def test_rejects_empty_fragment_delimiter_on_article_url():
 
 def test_rejects_empty_query_delimiter_on_article_url():
     assert not is_google_news_rss_url("https://news.google.com/rss/articles/ABC123?")
+
+
+def test_rejects_c1_controls_and_surrogates_in_article_query():
+    for codepoint in (*range(0x7F, 0xA0), 0xD800, 0xDFFF):
+        assert not is_google_news_rss_url(
+            f"https://news.google.com/rss/articles/ABC123?x={chr(codepoint)}"
+        )
+    assert is_google_news_rss_url("https://news.google.com/rss/articles/ABC123?oc=5&hl=en-US")

@@ -74,6 +74,8 @@ async def test_rss_headlines_skip_noncanonical_provider_urls_and_preserve_good_r
         {"title": "Fragment", "url": "https://news.google.com/rss/articles/bad#fragment", "published date": "Sun, 25 Oct 2026 01:30:00 GMT"},
         {"title": "Whitespace", "url": " https://news.google.com/rss/articles/bad", "published date": "Sun, 25 Oct 2026 01:30:00 GMT"},
         {"title": "Backslash", "url": "https://news.google.com/rss/articles/bad\\evil", "published date": "Sun, 25 Oct 2026 01:30:00 GMT"},
+        {"title": "C1 control", "url": "https://news.google.com/rss/articles/bad?x=\u0080", "published date": "Sun, 25 Oct 2026 01:30:00 GMT"},
+        {"title": "Surrogate", "url": "https://news.google.com/rss/articles/bad?x=\ud800", "published date": "Sun, 25 Oct 2026 01:30:00 GMT"},
         {"title": "Valid feed entry", "url": GOOGLE_LINK, "published date": "Sun, 25 Oct 2026 01:30:00 GMT"},
         {"title": "Valid explicit 443", "url": explicit_443, "published date": "Sun, 25 Oct 2026 01:30:00 GMT"},
     ]

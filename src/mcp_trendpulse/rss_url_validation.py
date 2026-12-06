@@ -12,7 +12,8 @@ def is_google_news_rss_url(value: object) -> bool:
     if not isinstance(value, str) or not value or "\\" in value:
         return False
     if any(
-        character.isspace() or ord(character) < 32 or ord(character) == 127
+        character.isspace() or ord(character) < 32 or 0x7F <= ord(character) <= 0x9F
+        or 0xD800 <= ord(character) <= 0xDFFF
         for character in value
     ):
         return False
