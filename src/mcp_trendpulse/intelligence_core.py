@@ -27,6 +27,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from filelock import FileLock, Timeout as FileLockTimeout
 
+from mcp_trendpulse.provider_health import source_health
+
 MAX_RESPONSE_BYTES = 256 * 1024
 MAX_RESULT_CHARS = 24000
 DEFAULT_TIMEOUT = 12
@@ -337,6 +339,7 @@ def collect(plan: Plan, *, cache: BudgetCache | None = None,
     # Fast path: repeated requests avoid filesystem lock overhead entirely.
     previously = store.cached(identity)
     if previously is not None:
+        source_health.record(plan.source, "cache_hit")
         return {**previously, "cache_hit": True}
 
     # Independent query hashes are never serialized with one another.
@@ -352,6 +355,7 @@ def collect(plan: Plan, *, cache: BudgetCache | None = None,
         with FileLock(str(lock_path), timeout=timeout + 5):
             return _collect_under_lock(plan, store, identity, timeout, env)
     except FileLockTimeout as exc:
+        source_health.record(plan.source, "local_contention")
         raise IntelligenceError("Another identical free-source request is still running") from exc
 
 
@@ -362,12 +366,18 @@ def _collect_under_lock(
     """Recheck cache inside the per-query lock before reserving free API quota."""
     previously = store.cached(identity)
     if previously is not None:
+        source_health.record(plan.source, "cache_hit")
         return {**previously, "cache_hit": True}
     if store.blocked(plan.source):
+        source_health.record(plan.source, "cooldown_blocked")
         return {"source": plan.source, "status": "unavailable",
                 "reason": "provider_cooldown", "retry_automatically": False,
                 "cache_hit": False}
-    store.reserve(plan.source, plan.budget_per_day)
+    try:
+        store.reserve(plan.source, plan.budget_per_day)
+    except DailyBudgetExceeded:
+        source_health.record(plan.source, "budget_blocked")
+        raise
     accepted = {
         "json": "application/json",
         "csv": "text/csv",
@@ -419,6 +429,7 @@ def _collect_under_lock(
             else:
                 raise IntelligenceError("Unknown content type")
     except HTTPError as exc:
+        source_health.record(plan.source, "rate_limited" if exc.code == 429 else "http_error")
         failure = {"source": plan.source, "status": "unavailable", "reason": "HTTPError",
                    "http_status": exc.code, "retry_automatically": False, "cache_hit": False}
         if exc.code in (429, 503):
@@ -429,11 +440,17 @@ def _collect_under_lock(
         return failure
     except (URLError, TimeoutError, OSError, UnicodeError, json.JSONDecodeError,
             ElementTree.ParseError, csv.Error) as exc:
+        source_health.record(plan.source, "transport_or_decode_error")
         failure = {"source": plan.source, "status": "unavailable",
                    "reason": type(exc).__name__, "retry_automatically": False,
                    "cache_hit": False}
         store.save(identity, failure, 45)
         return failure
+    except IntelligenceError:
+        # Includes local OAuth/configuration and response-contract rejection;
+        # do not label this an authenticated upstream response.
+        source_health.record(plan.source, "collection_rejected")
+        raise
     from mcp_trendpulse.intelligence_evidence import (
         UnexpectedSourceShape, evidence_projection,
     )
@@ -457,6 +474,7 @@ def _collect_under_lock(
                 else _bound_payload(payload)
             )
     except UnexpectedSourceShape as exc:
+        source_health.record(plan.source, "invalid_source_shape")
         failure = {
             "source": plan.source, "status": "invalid_source_shape",
             "reason": str(exc), "retry_automatically": False, "cache_hit": False,
@@ -476,6 +494,7 @@ def _collect_under_lock(
         "data": reduced,
         "cache_hit": False,
     }
+    source_health.record(plan.source, "observed")
     store.save(identity, output, 3600)
     return output
 

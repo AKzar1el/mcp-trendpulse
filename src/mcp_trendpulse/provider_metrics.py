@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import Counter
+from math import isfinite
 from threading import Lock
 from typing import Final
 
@@ -79,6 +80,8 @@ class ProviderMetrics:
     def observe_ms(self, source: str, elapsed_ms: float) -> None:
         if source not in LATENCY_SOURCES:
             raise ValueError("Unknown provider latency source")
+        if type(elapsed_ms) not in (int, float) or not isfinite(elapsed_ms) or elapsed_ms < 0:
+            raise ValueError("Provider latency must be finite and non-negative")
         bucket = next(
             (f"le_{boundary}" for boundary in LATENCY_BUCKETS_MS if elapsed_ms <= boundary),
             "gt_20000",

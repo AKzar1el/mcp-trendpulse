@@ -22,6 +22,7 @@ from typing import Any
 from mcp_trendpulse.config import get_google_trends_delay
 from mcp_trendpulse.errors import ProviderRateLimitError, ProviderTimeoutError
 from mcp_trendpulse.provider_metrics import provider_metrics
+from mcp_trendpulse.provider_health import source_health
 from mcp_trendpulse.shared_state import (
     SharedCooldownError,
     SharedQueueFullError,
@@ -146,6 +147,7 @@ class TrendsRequestPacer:
             try:
                 response = send_request(*args, **kwargs)
             except Exception:
+                source_health.record("google_trends_http", "transport_failed")
                 provider_metrics.count("trends_http_error")
                 raise
             finally:
@@ -153,6 +155,15 @@ class TrendsRequestPacer:
                 self._next_request_at = self._clock() + self._minimum_delay()
 
             status = getattr(response, "status_code", None)
+            if type(status) is not int or not 100 <= status <= 599:
+                outcome = "unknown_http_status"
+            elif status == 429:
+                outcome = "rate_limited"
+            elif 200 <= status < 300:
+                outcome = "http_success"
+            else:
+                outcome = "http_error"
+            source_health.record("google_trends_http", outcome)
             if status == 429:
                 provider_metrics.count("trends_http_429")
                 self._record_limit_locked(getattr(response, "headers", None))
