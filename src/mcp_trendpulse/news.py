@@ -1565,12 +1565,18 @@ async def get_trending_terms(geo: str = "US", full_data: bool = False) -> list[d
     for trend in trends:
         volume = getattr(trend, "volume", None)
         keyword = _decode_provider_text(getattr(trend, "keyword", None))
-        if (
-            _provider_identity_text(keyword) is None
-            or not isinstance(volume, str)
-            or parse_trending_volume(volume) == _INVALID_TREND_VOLUME
-        ):
+        if _provider_identity_text(keyword) is None or not isinstance(volume, str):
             continue
+        parsed_volume = parse_trending_volume(volume)
+        if parsed_volume == _INVALID_TREND_VOLUME:
+            continue
+        valid_trends.append((parsed_volume, keyword, volume, trend))
+    valid_trends.sort(key=lambda item: item[0], reverse=True)
+    if not full_data:
+        return [{"keyword": keyword, "volume": volume} for _, keyword, volume, _ in valid_trends]
+
+    normalized_trends = []
+    for _, keyword, _, trend in valid_trends:
         # Cached provider objects may be returned again; normalize copies only.
         normalized_trend = copy.copy(trend)
         normalized_trend.keyword = keyword
@@ -1600,11 +1606,8 @@ async def get_trending_terms(geo: str = "US", full_data: bool = False) -> list[d
             valid_articles.append(normalized_article)
         if hasattr(normalized_trend, "news"):
             normalized_trend.news = valid_articles
-        valid_trends.append(normalized_trend)
-    trends = sorted(valid_trends, key=lambda trend: parse_trending_volume(trend.volume), reverse=True)
-    if not full_data:
-        return [{"keyword": trend.keyword, "volume": trend.volume} for trend in trends]
-    return trends
+        normalized_trends.append(normalized_trend)
+    return normalized_trends
 
 
 def save_article_to_json(
