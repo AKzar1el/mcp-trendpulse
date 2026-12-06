@@ -111,6 +111,8 @@ def test_pure_preview_never_opens_sqlite_or_contact_transport(monkeypatch):
     {"article_title": "Python", "project": PROJECT, "days": 31},
     {"article_title": "Python", "project": PROJECT, "days": True},
     {"article_title": "Python", "project": PROJECT, "end_date": "2026-11-19"},
+    {"article_title": "Python", "project": PROJECT, "end_date": "0001-01-01", "days": 1},
+    {"article_title": "Python", "project": PROJECT, "end_date": "0001-01-01", "days": 7},
     {"article_title": "Python", "project": PROJECT, "end_date": "2015-07-02", "days": 7},
 ])
 def test_invalid_project_title_and_dates_refused_before_network(options):
@@ -118,6 +120,18 @@ def test_invalid_project_title_and_dates_refused_before_network(options):
     kwargs.update(options)
     with pytest.raises(ValueError):
         wiki.discover_pageviews(**kwargs)
+
+
+def test_earliest_complete_two_period_window_is_accepted():
+    assert wiki._window(7, "2015-07-14", NOW) == {
+        "days_each": 7,
+        "previous_start_date": "2015-07-01",
+        "previous_end_date": "2015-07-07",
+        "start_date": "2015-07-08",
+        "end_date": "2015-07-14",
+    }
+    with pytest.raises(ValueError, match="two complete, historical equal-length windows"):
+        wiki._window(7, "2015-07-13", NOW)
 
 
 def test_title_encoding_and_language_project_are_exact_not_inferred():
@@ -379,6 +393,27 @@ def test_corrupted_cache_records_are_not_echoed_and_cannot_bypass_quota(tmp_path
     assert blocked["status"] == "local_daily_budget_exhausted"
     assert blocked["requests_attempted"] == 0
     assert "DONT_ECHO" not in repr(blocked)
+
+
+def test_cached_partial_rows_must_account_for_every_source_row(tmp_path):
+    client = Fetcher(view=series(count=13))
+    first = run(tmp_path, client)
+    assert first["status"] == "observed_partial"
+    assert first["source_rows_received"] == 13
+    assert run(tmp_path, client)["cache_hit"] is True
+
+    store = BudgetCache(tmp_path)
+    window = wiki._window(7, END, NOW)
+    key = wiki._cache_key(project=PROJECT, title=TITLE, window=window)
+    prior = store.cached(key)
+    assert isinstance(prior, dict)
+    store.save(key, {**prior, "source_rows_received": 14}, wiki.CACHE_TTL_SECONDS)
+
+    result = run(tmp_path, client)
+    assert result["cache_hit"] is False
+    assert result["status"] == "observed_partial"
+    assert result["source_rows_received"] == 13
+    assert len(client.calls) == 4
 
 
 def test_http_client_identifying_header_fixed_hosts_no_redirects_no_proxies(monkeypatch):

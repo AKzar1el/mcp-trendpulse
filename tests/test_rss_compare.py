@@ -5,9 +5,11 @@ import io
 import json
 from unittest.mock import patch
 
+import pytest
 from click.testing import CliRunner
 
 from mcp_trendpulse.cli import cli
+from mcp_trendpulse.rss_compare import compare_saved_rss_headlines
 
 
 def _item(name, slug, **overrides):
@@ -39,6 +41,7 @@ def test_rss_compare_exact_url_delta_is_not_a_demand_claim(tmp_path):
     assert result.exit_code == 0, result.output
     report = json.loads(result.output)
     assert report["comparison_method"] == "exact_url_membership"
+    assert "filter" not in report
     assert report["summary"]["newly_seen"] == 1
     assert report["summary"]["still_seen"] == 1
     assert report["summary"]["not_seen_in_newer"] == 1
@@ -55,6 +58,139 @@ def test_rss_compare_empty_newer_is_not_article_disappearance(tmp_path):
     report = json.loads(result.output)
     assert report["summary"]["newer_empty"] is True
     assert "feed window" in " ".join(report["caveats"]).lower()
+
+
+def test_rss_compare_publisher_breakdown_selected_union(tmp_path):
+    older = _capture(_item("AI before", "a", publisher=" Example "),
+                     _item("Other before", "b", publisher="example"),
+                     _item("Ignore duplicate", "a", publisher="Ignored"),
+                     _item("Unrelated", "c", publisher="Outside"))
+    newer = _capture(_item("Other after", "a", publisher="New label"),
+                     _item("AI after", "b", publisher=None),
+                     _item("Unrelated", "c", publisher="Outside"))
+    result = _compare(tmp_path, older, newer, "--contains", "ai", "--sort-url",
+                      "--publisher-breakdown", "--format", "json")
+    assert result.exit_code == 2, result.output
+    report = json.loads(result.output)
+    breakdown = report["publisher_breakdown"]
+    assert breakdown["older"] == {
+        "scope": "selected_url_union", "total_unique_urls": 2,
+        "unknown_publisher_count": 0, "distinct_named_publisher_labels": 1,
+        "largest_named_label_share_pct": 100.0,
+        "publishers": [{"publisher": "Example", "headlines": 2}],
+    }
+    assert breakdown["newer"]["publishers"] == [{"publisher": "New label", "headlines": 1}]
+    assert breakdown["newer"]["unknown_publisher_count"] == 1
+    assert breakdown["newer"]["largest_named_label_share_pct"] == 50.0
+    assert report["source_capture_quality"]["older"]["unique_urls"] == 3
+    assert "not independent corroboration" in " ".join(report["caveats"])
+
+
+def test_rss_compare_publisher_breakdown_empty_selection(tmp_path):
+    result = _compare(tmp_path, _capture(_item("A", "a")), _capture(_item("B", "b")),
+                      "--contains", "missing", "--publisher-breakdown", "--format", "json")
+    assert result.exit_code == 2, result.output
+    for breakdown in json.loads(result.output)["publisher_breakdown"].values():
+        assert breakdown["total_unique_urls"] == 0
+        assert breakdown["largest_named_label_share_pct"] is None
+        assert breakdown["publishers"] == []
+
+
+def test_rss_compare_publisher_breakdown_csv_scope_and_formula_escaping(tmp_path):
+    result = _compare(tmp_path, _capture(_item("A", "a", publisher="=1+1")),
+                      _capture(_item("B", "a", publisher=None)),
+                      "--publisher-breakdown", "--format", "csv")
+    assert result.exit_code == 2, result.output
+    rows = list(csv.DictReader(io.StringIO(result.output)))
+    summaries = {row["publisher_capture"]: row for row in rows
+                 if row["record_type"] == "publisher_summary"}
+    assert summaries["older"]["publisher_scope"] == "all_unique_urls"
+    assert summaries["newer"]["publisher_unknown_count"] == "1"
+    publishers = [row for row in rows if row["record_type"] == "publisher"]
+    assert len(publishers) == 1
+    assert publishers[0]["publisher_capture"] == "older"
+    assert publishers[0]["publisher_label"] == "'=1+1"
+    assert publishers[0]["publisher_headline_count"] == "1"
+
+
+def test_rss_compare_publisher_breakdown_markdown_escapes_labels(tmp_path):
+    result = _compare(tmp_path, _capture(_item("A", "a", publisher="A | [label]")),
+                      _capture(), "--publisher-breakdown")
+    assert result.exit_code == 2, result.output
+    assert "## Older saved publisher labels" in result.output
+    assert "## Newer saved publisher labels" in result.output
+    assert r"A \| \[label\]" in result.output
+    assert "unavailable (no headlines)" in result.output
+
+
+@pytest.mark.parametrize("output_format", ["json", "csv", "markdown"])
+def test_rss_compare_publisher_breakdown_is_opt_in(tmp_path, output_format):
+    result = _compare(tmp_path, _capture(_item("A", "a")), _capture(_item("B", "a")),
+                      "--format", output_format)
+    assert result.exit_code == 0, result.output
+    assert "publisher_breakdown" not in result.output
+    assert "publisher_capture" not in result.output
+    assert "saved publisher labels" not in result.output
+
+
+@pytest.mark.parametrize("sort_url", [False, True])
+def test_rss_compare_opt_in_retitles_respects_topic_and_order(tmp_path, sort_url):
+    older = _capture(_item("AI before Z", "z"), _item("Before A", "a"),
+                     _item("AI unchanged", "same"), _item("Other", "other"))
+    newer = _capture(_item("After Z", "z"), _item("AI after A", "a"),
+                     _item("AI unchanged", "same"), _item("Other new", "other"))
+    args = ["--format", "json", "--contains", "ai"]
+    if sort_url:
+        args.append("--sort-url")
+    baseline = _compare(tmp_path, older, newer, *args)
+    result = _compare(tmp_path, older, newer, *args, "--show-retitles")
+    assert result.exit_code == baseline.exit_code == 0, result.output
+    report = json.loads(result.output)
+    expected = [
+        {"url": "https://news.google.com/rss/articles/z", "older_title": "AI before Z", "newer_title": "After Z"},
+        {"url": "https://news.google.com/rss/articles/a", "older_title": "Before A", "newer_title": "AI after A"},
+    ]
+    if sort_url:
+        expected.reverse()
+    assert report.pop("retitled_urls") == expected
+    assert report == json.loads(baseline.output)
+
+
+def test_rss_compare_retitles_uses_first_record_and_escapes_markdown(tmp_path):
+    older = _capture(_item("Old | [link]", "a"), _item("Ignore duplicate", "a"))
+    newer = _capture(_item("New *headline*", "a", publisher=None))
+    result = _compare(tmp_path, older, newer, "--show-retitles")
+    assert result.exit_code == 2, result.output
+    assert "## Retitled URLs" in result.output
+    assert r"Old \| \[link\]" in result.output
+    assert r"New \*headline\*" in result.output
+    assert "Ignore duplicate" not in result.output
+    assert "not prove editorial" in result.output
+
+
+@pytest.mark.parametrize("sort_url", [False, True])
+def test_rss_compare_show_retitles_leaves_csv_unchanged(tmp_path, sort_url):
+    older = _capture(_item("=AI old", "a"))
+    newer = _capture(_item("+AI new", "a"))
+    args = ["--format", "csv", "--contains", "AI"]
+    if sort_url:
+        args.append("--sort-url")
+    baseline = _compare(tmp_path, older, newer, *args)
+    result = _compare(tmp_path, older, newer, *args, "--show-retitles")
+    assert result.exit_code == baseline.exit_code == 0, result.output
+    assert result.output == baseline.output
+
+
+def test_rss_compare_opt_in_empty_retitles_and_no_overwrite(tmp_path):
+    capture = _capture(_item("Same", "a"))
+    result = _compare(tmp_path, capture, capture, "--format", "json", "--show-retitles")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["retitled_urls"] == []
+    destination = tmp_path / "existing.json"
+    destination.write_text("preserve", encoding="utf-8")
+    result = _compare(tmp_path, capture, capture, "--show-retitles", "--output-file", str(destination))
+    assert result.exit_code != 0
+    assert destination.read_text(encoding="utf-8") == "preserve"
 
 
 def test_rss_compare_duplicate_capture_marks_review_needed(tmp_path):
@@ -180,3 +316,156 @@ def test_rss_compare_csv_empty_has_visible_limitations_and_save_new_only(tmp_pat
                      _capture(_item("B", "b")), "--format", "csv",
                      "--output-file", str(destination))
     assert again.exit_code != 0
+
+
+def test_topic_comparison_preserves_retitle_membership_and_source_quality(tmp_path):
+    older = _capture(_item("AI old", "a"), _item("Energy", "b", publisher=None),
+                     _item("AI before", "c"), _item("Unrelated", "c"),
+                     _item("Before", "f"))
+    newer = _capture(_item("Sports", "d"), _item("Rebranded", "c"),
+                     _item("ai new", "e"), _item("AI after", "f"))
+    result = _compare(tmp_path, older, newer, "--contains", " aI ", "--format", "json")
+    assert result.exit_code == 2, result.output
+    report = json.loads(result.output)
+    assert report["filter"] == {
+        "contains": "aI", "method": "casefold_literal_substring_url_union",
+        "older_matched_urls": 2, "newer_matched_urls": 2, "selected_unique_urls": 4,
+    }
+    assert report["summary"] == {
+        "older_unique_urls": 3, "newer_unique_urls": 3, "newly_seen": 1,
+        "still_seen": 2, "not_seen_in_newer": 1, "retitled_same_url": 2,
+        "older_duplicate_urls": 1, "newer_duplicate_urls": 0,
+        "older_missing_metadata": 1, "newer_missing_metadata": 0,
+        "older_empty": False, "newer_empty": False,
+    }
+    assert report["source_capture_quality"]["older"]["unique_urls"] == 4
+    assert report["source_capture_quality"]["older"]["missing_publishers"] == 1
+    assert report["source_capture_quality"]["newer"]["unique_urls"] == 4
+    assert [row["title"] for row in report["still_seen"]] == ["Rebranded", "AI after"]
+    assert report["source_authenticated"] is False
+
+
+def test_topic_comparison_no_matches_requires_review_without_fake_empty_capture(tmp_path):
+    result = _compare(tmp_path, _capture(_item("Energy", "a")),
+                      _capture(_item("Sports", "b")), "--contains", "AI", "--format", "json")
+    assert result.exit_code == 2, result.output
+    report = json.loads(result.output)
+    assert report["filter"]["selected_unique_urls"] == 0
+    assert report["summary"]["older_unique_urls"] == report["summary"]["newer_unique_urls"] == 0
+    assert report["summary"]["older_empty"] is report["summary"]["newer_empty"] is False
+    assert "not evidence of absent" in " ".join(report["caveats"])
+
+
+@pytest.mark.parametrize("value", ["", "   ", "a\nb", "x" * 121, 123])
+def test_topic_comparison_rejects_invalid_filter(value):
+    raw = json.dumps(_capture(_item("AI", "a"))).encode()
+    with pytest.raises(ValueError, match="1-120 printable"):
+        compare_saved_rss_headlines(raw, raw, contains=value)
+
+
+def test_topic_comparison_validates_nonmatching_records(tmp_path):
+    result = _compare(tmp_path, _capture(_item("AI", "a")),
+                      _capture(_item("Sports", "b", url="https://example.invalid/rss/articles/b")),
+                      "--contains", "AI", "--format", "json")
+    assert result.exit_code == 1, result.output
+    assert "comparison failed" in result.output.lower()
+    assert '"newly_seen"' not in result.output
+
+
+def test_topic_comparison_csv_escapes_filter_and_preserves_scope(tmp_path):
+    result = _compare(tmp_path, _capture(_item("=AI before", "a"), _item("Energy", "b")),
+                      _capture(_item("Rebranded", "a"), _item("Sports", "c")),
+                      "--contains", "=AI", "--format", "csv")
+    assert result.exit_code == 0, result.output
+    rows = list(csv.DictReader(io.StringIO(result.output)))
+    assert len(rows) == 2
+    assert rows[0]["filter_contains"] == "'=AI"
+    assert rows[0]["filter_method"] == "casefold_literal_substring_url_union"
+    assert rows[0]["older_source_unique_urls"] == "2"
+    assert rows[0]["newer_source_unique_urls"] == "2"
+    assert rows[0]["selected_unique_urls"] == "1"
+    assert rows[1]["status"] == "still_seen"
+    assert rows[1]["old_title"] == "'=AI before"
+    assert rows[1]["title_changed"] == "true"
+
+
+def test_topic_comparison_markdown_and_exclusive_save(tmp_path):
+    destination = tmp_path / "topic.md"
+    args = ("--contains", "[AI]", "--output-file", str(destination))
+    older = _capture(_item("[AI] before", "a"), _item("Energy", "b"))
+    newer = _capture(_item("Rebranded", "a"), _item("Sports", "c"))
+    result = _compare(tmp_path, older, newer, *args)
+    assert result.exit_code == 0, result.output
+    report = destination.read_text(encoding="utf-8")
+    assert "\\[AI\\]" in report
+    assert "source-wide" in report.lower()
+    assert "retitled URL:** 1" in report
+    assert "Energy" not in report and "Sports" not in report
+    assert _compare(tmp_path, older, newer, *args).exit_code == 1
+    assert destination.read_text(encoding="utf-8") == report
+
+
+@pytest.mark.parametrize("format_name", ["json", "csv", "markdown"])
+@pytest.mark.parametrize("topic", [False, True])
+def test_sort_url_is_opt_in_and_stable_across_permutations(tmp_path, format_name, topic):
+    older = [_item("AI old Z", "z"), _item("AI old A", "A"),
+             _item("AI before D", "d"), _item("Before B", "b")]
+    newer = [_item("AI new Y", "y"), _item("AI new C", "c"),
+             _item("Retitled D", "d"), _item("AI after B", "b")]
+    args = ["--format", format_name]
+    if topic:
+        args += ["--contains", "AI"]
+    default = _compare(tmp_path, _capture(*older), _capture(*newer), *args)
+    reversed_default = _compare(tmp_path, _capture(*reversed(older)),
+                                _capture(*reversed(newer)), *args)
+    assert default.exit_code == reversed_default.exit_code == 0
+    assert default.output != reversed_default.output
+    sorted_report = _compare(tmp_path, _capture(*older), _capture(*newer), *args, "--sort-url")
+    reversed_sorted = _compare(tmp_path, _capture(*reversed(older)),
+                               _capture(*reversed(newer)), *args, "--sort-url")
+    assert sorted_report.exit_code == reversed_sorted.exit_code == 0, sorted_report.output
+    assert sorted_report.output == reversed_sorted.output
+    assert "first" in sorted_report.output.lower()
+    assert "chronolog" in sorted_report.output.lower()
+    if format_name == "json":
+        report = json.loads(sorted_report.output)
+        assert report["row_order"] == "exact_url_ascending_within_status"
+        assert report["summary"] == json.loads(default.output)["summary"]
+        for group, slugs in (("newly_seen", ["c", "y"]), ("still_seen", ["b", "d"]),
+                             ("not_seen_in_newer", ["A", "z"])):
+            assert [row["url"].rsplit("/", 1)[-1] for row in report[group]] == slugs
+        assert "row_order" not in json.loads(default.output)
+    elif format_name == "csv":
+        rows = list(csv.DictReader(io.StringIO(sorted_report.output)))
+        assert all(row["row_order"] == "exact_url_ascending_within_status" for row in rows)
+        assert [row["url"].rsplit("/", 1)[-1] for row in rows[1:]] == ["c", "y", "b", "d", "A", "z"]
+        assert "row_order" not in next(csv.DictReader(io.StringIO(default.output)))
+    else:
+        assert "exact URL" in sorted_report.output
+        assert "URL order:" not in default.output
+
+
+def test_sort_url_keeps_first_duplicate_and_csv_safety(tmp_path):
+    older = _capture(_item("=AI first", "b"), _item("AI second", "b"),
+                     _item("AI other", "a"))
+    newer = _capture(_item("AI retitle", "b"), _item("AI other", "a"))
+    result = _compare(tmp_path, older, newer, "--contains", "AI", "--sort-url", "--format", "csv")
+    assert result.exit_code == 2, result.output
+    rows = list(csv.DictReader(io.StringIO(result.output)))
+    assert rows[0]["older_duplicate_urls"] == "1"
+    assert rows[0]["retitled_same_url"] == "1"
+    assert rows[2]["old_title"] == "'=AI first"
+    assert rows[2]["title_changed"] == "true"
+
+
+def test_sort_url_empty_and_exclusive_output(tmp_path):
+    destination = tmp_path / "sorted.json"
+    args = ("--sort-url", "--format", "json", "--output-file", str(destination))
+    result = _compare(tmp_path, _capture(), _capture(), *args)
+    assert result.exit_code == 2, result.output
+    report = destination.read_bytes()
+    data = json.loads(report)
+    assert data["row_order"] == "exact_url_ascending_within_status"
+    assert data["summary"]["older_empty"] and data["summary"]["newer_empty"]
+    assert _compare(tmp_path, _capture(), _capture(), *args).exit_code == 1
+    assert destination.read_bytes() == report

@@ -8,6 +8,14 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_package_metadata_links_to_project_overview_and_ecosystem():
+    project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    urls = project["urls"]
+    assert urls["Homepage"] == "https://github.com/AKzar1el/mcp-trendpulse"
+    assert urls["Project overview"] == "https://tomiseregi.si/projects/digestseo-mcp-suite#digestseo-system-trendpulse"
+    assert urls["DigestSEO ecosystem"] == "https://digestseo.com/"
+
+
 def test_install_docs_use_published_pypi_package():
     readme = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
     agent_guide = (PROJECT_ROOT / "llms-install.md").read_text(encoding="utf-8")
@@ -26,6 +34,27 @@ def test_cli_docs_include_brief_pack_fulfillment_command():
 
     assert "brief-pack" in cli_section
     assert "human-produced brief" in cli_section
+
+
+def test_offline_rss_and_watch_docs_distinguish_published_and_source_options():
+    lines = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+    published = "**Published in PyPI 0.3.1:**"
+    source = "**Source checkout (not in PyPI 0.3.1):**"
+    for snippet in (
+        "Saved headline-only JSON can be reviewed",
+        "To prepare a narrower offline research reading list",
+        "Add `--publisher-breakdown` to `rss-review`",
+        "rss-review --evidence rss-headlines.json --format csv",
+        "Compare two explicitly saved headline-only captures",
+        "For multiple local Watch rules",
+    ):
+        line = next(line for line in lines if snippet in line)
+        assert line.startswith(published), snippet
+    for command in ("rss-review --evidence", "rss-compare --older", "watch preview-all --evidence"):
+        assert any(f"uvx --from mcp-trendpulse==0.3.1 mcp-trendpulse-cli {command}" in line for line in lines)
+    for snippet in ('Add `--contains "AI"` to `rss-compare`', "Add `--sort-url`", "Add `--show-retitles`"):
+        line = next(line for line in lines if snippet in line)
+        assert line.startswith(source), snippet
 
 
 def test_windows_brief_pack_capture_instructions_are_source_only_and_safe():

@@ -97,12 +97,16 @@ def test_preview_never_opens_budget_reads_key_or_uses_network(monkeypatch):
      "start_date": "2026-11-22", "end_date": "2026-11-24"},
     {"query": "something", "country": "US", "language": "en-US", "kind": "related",
      "start_date": "2026-04-01", "end_date": "2026-11-20"},
+    {"query": "something", "country": "US", "language": "en-US", "kind": "related",
+     "end_date": "0001-01-01"},
+    {"query": "something", "country": "US", "language": "en-US", "kind": "related",
+     "end_date": "0001-01-29"},
     {"query": "something", "country": "US", "language": "en-US", "limit": 0},
     {"query": "something", "country": "US", "language": "en-US", "limit": 21},
 ])
 def test_invalid_scope_and_unbounded_inputs_refused_before_network(kwargs):
     with pytest.raises(ValueError):
-        bing.discover_bing_keyword(**kwargs, execute=False)
+        bing.discover_bing_keyword(**kwargs, execute=False, observed_at=NOW)
 
 
 def test_missing_credentials_never_consumes_quota(tmp_path, monkeypatch):
