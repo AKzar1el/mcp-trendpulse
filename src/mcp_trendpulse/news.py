@@ -444,8 +444,8 @@ def get_scraper():
             scraper_instance.proxies = {}
             scraper_instance.mount("http://", ArticlePinnedHTTPAdapter())
             scraper_instance.mount("https://", ArticlePinnedHTTPAdapter())
-        except Exception as e:
-            logger.error(f"Failed to initialize cloudscraper: {e}")
+        except Exception:
+            logger.error("Failed to initialize article scraper")
             return None
         _scraper_local.instance = scraper_instance
     return scraper_instance
@@ -856,14 +856,14 @@ def _read_article_response(response, url: str, *, deadline: float) -> Optional[s
     content_length = response.headers.get("Content-Length")
     try:
         if content_length is not None and int(content_length) > ARTICLE_MAX_HTML_BYTES:
-            logger.warning("Rejected article response from %s because its declared size exceeds the HTML size limit", url)
+            logger.warning("Rejected article response because its declared size exceeds the HTML size limit")
             _record_article_failure("response_too_large", response.status_code)
             return None
     except ValueError:
         pass
 
     if _is_unsupported_article_response(response):
-        logger.warning("Rejected non-HTML article response from %s", url)
+        logger.warning("Rejected non-HTML article response")
         _record_article_failure("unsupported_content_type", response.status_code)
         return None
 
@@ -893,7 +893,7 @@ def _read_article_response(response, url: str, *, deadline: float) -> Optional[s
             continue
         body.extend(chunk)
         if len(body) > ARTICLE_MAX_HTML_BYTES:
-            logger.warning("Rejected article response from %s because it exceeds the HTML size limit", url)
+            logger.warning("Rejected article response because it exceeds the HTML size limit")
             _record_article_failure("response_too_large", response.status_code)
             return None
 
@@ -963,7 +963,7 @@ def download_article_with_scraper(
                             pass  # An extractor without receipt support remains usable by legacy callers.
                     return article
 
-                logger.debug(f"Failed to download article with cloudscraper from {url}, status code: {response.status_code}")
+                logger.debug("Article scraper received an unsuccessful HTTP response")
                 status = response.status_code
                 reason = (
                     "http_payment_required" if status == 402 else
@@ -978,7 +978,7 @@ def download_article_with_scraper(
     except Exception as e:
         if isinstance(e, ValueError):
             raise
-        logger.debug(f"Error downloading article with cloudscraper from {url}\n {e.args}")
+        logger.debug("Article scraper download failed")
         _record_article_failure("download_failed")
         return None
 
@@ -1007,9 +1007,9 @@ def decode_url(url: str) -> Optional[str]:
             if decoded_url.get("status") or decoded_url.get("success") is True:
                 return decoded_url["decoded_url"]
             else:
-                logger.debug("Failed to decode Google News RSS link:")
-        except Exception as err:
-            logger.warning(f"Error while decoding url {url}\n {err.args}")
+                logger.debug("Failed to decode Google News RSS link")
+        except Exception:
+            logger.warning("Google News RSS link decoding failed")
     return None
 
 
@@ -1073,7 +1073,7 @@ async def download_article(url: str) -> newspaper.Article | None:
         _record_article_failure("invalid_extracted_text" if article is not None else "download_unavailable")
         return None
     if article is not None and _is_unusable_article_page(article):
-        logger.debug(f"Rejected unusable article page from {url}")
+        logger.debug("Rejected unusable article page")
         return None
     return article
 
@@ -1190,12 +1190,8 @@ async def process_gnews_articles(
 
             try:
                 article = await download_article(url)
-            except ValueError as exc:
-                logger.debug(
-                    "Skipping unusable Google News provider item %s: %s",
-                    url,
-                    exc,
-                )
+            except ValueError:
+                logger.debug("Skipping unusable Google News provider item %d", idx)
                 return idx, None
             except Exception as exc:
                 # One publisher transport failure must not discard other articles.
@@ -1206,10 +1202,10 @@ async def process_gnews_articles(
                 )
                 return idx, None
             if article is None or not article.text:
-                logger.debug(f"Failed to download article from {url}:\n{article}")
+                logger.debug("Google News item %d did not yield article text", idx)
                 return idx, None
             if _is_unusable_article_page(article):
-                logger.debug(f"Rejected unusable article page from {url}")
+                logger.debug("Rejected unusable article page")
                 return idx, None
 
             article_publish_date = _parse_news_publish_date(getattr(article, "publish_date", None))
@@ -1391,7 +1387,7 @@ async def get_news_by_keyword(
     google_news = _new_google_news(period, max_results)
     gnews_articles = await _call_google_news_async(google_news, "get_news", keyword)
     if not gnews_articles:
-        logger.debug(f"No articles found for keyword '{keyword}' in the last {period} days.")
+        logger.debug("No articles found for keyword lookup")
         return []
     return await process_gnews_articles(
         gnews_articles,
@@ -1442,7 +1438,7 @@ async def get_news_by_location(
     if not gnews_articles:
         gnews_articles = await _call_google_news_async(google_news, "get_news", location)
     if not gnews_articles:
-        logger.debug(f"No articles found for location '{location}' in the last {period} days.")
+        logger.debug("No articles found for location lookup")
         return []
     return await process_gnews_articles(
         gnews_articles,
@@ -1476,7 +1472,7 @@ async def get_news_by_topic(
     google_news = _new_google_news(period, max_results)
     gnews_articles = await _call_google_news_async(google_news, "get_news_by_topic", topic)
     if not gnews_articles:
-        logger.debug(f"No articles found for topic '{topic}' in the last {period} days.")
+        logger.debug("No articles found for topic lookup")
         return []
     return await process_gnews_articles(
         gnews_articles,
@@ -2100,7 +2096,7 @@ async def get_news_by_site(
     google_news = _new_google_news(period, max_results)
     gnews_articles = await _call_google_news_async(google_news, "get_news_by_site", site)
     if not gnews_articles:
-        logger.debug(f"No articles found for site '{site}' in the last {period} days.")
+        logger.debug("No articles found for publisher site lookup")
         return []
     return await process_gnews_articles(
         gnews_articles,

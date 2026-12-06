@@ -275,10 +275,10 @@ hosted_mcp = FastMCP(
 )
 
 hosted_mcp.add_middleware(ProviderErrorMiddleware())
-hosted_mcp.add_middleware(ErrorHandlingMiddleware())
+hosted_mcp.add_middleware(ErrorHandlingMiddleware(include_traceback=False))
 hosted_mcp.add_middleware(RateLimitingMiddleware(max_requests_per_second=30))
 hosted_mcp.add_middleware(TimingMiddleware())
-hosted_mcp.add_middleware(LoggingMiddleware())
+hosted_mcp.add_middleware(LoggingMiddleware(include_payloads=False))
 
 
 def _as_float(value: Any) -> float | None:

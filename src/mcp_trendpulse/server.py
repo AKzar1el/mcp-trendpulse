@@ -185,10 +185,10 @@ mcp = FastMCP(
 )
 
 mcp.add_middleware(ProviderErrorMiddleware())
-mcp.add_middleware(ErrorHandlingMiddleware())  # Handle errors first
+mcp.add_middleware(ErrorHandlingMiddleware(include_traceback=False))  # Preserve protocol error mapping
 mcp.add_middleware(RateLimitingMiddleware(max_requests_per_second=50))
 mcp.add_middleware(TimingMiddleware())  # Time actual execution
-mcp.add_middleware(LoggingMiddleware())  # Log everything
+mcp.add_middleware(LoggingMiddleware(include_payloads=False))  # Protocol metadata only
 
 READ_ONLY_OPEN_WORLD_ANNOTATIONS = {
     "readOnlyHint": True,
