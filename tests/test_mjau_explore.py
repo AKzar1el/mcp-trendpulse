@@ -19,6 +19,17 @@ from mcp_trendpulse.intelligence_signal import SignalPeriod, SignalProvenance, T
 NOW = datetime(2026, 11, 20, 12, tzinfo=timezone.utc)
 
 
+@pytest.fixture
+def frozen_seed_clock(monkeypatch):
+    # Source-seed freshness is intentionally relative to the observation fixture.
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz) if tz is not None else NOW.replace(tzinfo=None)
+
+    monkeypatch.setattr(explore, "datetime", FrozenDatetime)
+
+
 def source_signal(source_id="google_trending_now_rss", country="SI", term="Umetna inteligenca"):
     rss = source_id == "google_trending_now_rss"
     return TrendSignal(
@@ -72,7 +83,7 @@ class Provider:
         return self.interest
 
 
-def test_explicit_manual_seed_and_verified_source_seed_must_keep_market():
+def test_explicit_manual_seed_and_verified_source_seed_must_keep_market(frozen_seed_clock):
     manual = explore.select_seed(term="AI agents", country="SI")
     assert manual == {"term": "AI agents", "country": "SI", "origin": "operator_supplied",
                       "source_id": None, "language": None}
@@ -508,7 +519,7 @@ async def test_cached_interest_does_not_echo_arbitrary_storage_metadata(tmp_path
     assert "DANGEROUS_CACHED_SECRET" not in repr(cached)
 
 
-def test_cli_preview_offline_and_source_file_input(tmp_path, monkeypatch):
+def test_cli_preview_offline_and_source_file_input(tmp_path, monkeypatch, frozen_seed_clock):
     from mcp_trendpulse import providers
     monkeypatch.setattr(providers, "get_provider_set", lambda: (
         (_ for _ in ()).throw(AssertionError("Preview must be offline"))
