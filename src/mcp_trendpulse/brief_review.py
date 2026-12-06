@@ -93,6 +93,8 @@ def review_saved_brief(raw, *, output_format="text", as_of=None, max_age_days=No
     try:
         evidence = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_keys,
                               parse_constant=_invalid_constant)
+    except RecursionError as exc:
+        raise ValueError("Demand Brief evidence exceeds supported JSON nesting depth") from exc
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError("Demand Brief evidence is not valid UTF-8 JSON") from exc
     if not isinstance(evidence, dict) or type(evidence.get("schema_version")) is not int or evidence["schema_version"] != 1:

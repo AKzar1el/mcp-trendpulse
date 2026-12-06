@@ -85,6 +85,8 @@ def review_saved_rss_headlines(raw, *, output_format="markdown", contains=None,
     try:
         payload = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_keys,
                              parse_constant=_invalid_constant)
+    except RecursionError as exc:
+        raise ValueError("Saved RSS evidence exceeds supported JSON nesting depth") from exc
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError("Saved RSS evidence is not UTF-8 JSON") from exc
     if not isinstance(payload, dict) or type(payload.get("schema_version")) is not int or payload["schema_version"] != 1:

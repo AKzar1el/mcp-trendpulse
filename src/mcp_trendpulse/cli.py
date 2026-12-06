@@ -275,6 +275,8 @@ def watch_preview_all(evidence_files, output_format, output_file):
                 raise ValueError("Evidence file exceeds 256 KiB")
             try:
                 envelope = json.loads(payload.decode("utf-8"))
+            except RecursionError as exc:
+                raise ValueError("Evidence exceeds supported JSON nesting depth") from exc
             except (UnicodeError, json.JSONDecodeError) as exc:
                 raise ValueError("Evidence must be valid UTF-8 JSON") from exc
             if not isinstance(envelope, dict):
