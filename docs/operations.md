@@ -10,6 +10,7 @@ This runbook covers the remote **TrendPulse by DigestSEO** MCP service. It does 
 - Use the dedicated container launcher (`python -m mcp_trendpulse.remote`), which disables raw access logs and applies the [transport log privacy policy](intelligence-transport-log-privacy.md). External ASGI hosting requires separate log configuration.
 - Public deployments use `TRENDPULSE_AUTH_MODE=clerk`; `disabled` is only for controlled local/private testing.
 - Keep Host and Origin allowlists explicit.
+- Dedicated hosted MCP ingress has a 1 MiB POST body cap, ten-second body receive deadline and 32 in-flight requests per application. Optional DigestSEO context has four physical worker slots and a 12-second caller/start deadline. See [resource and egress boundaries](intelligence-resource-egress.md). HTTP 503 admission is not a provider quota event; do not bypass it with retries or extra workers.
 - Do not make the current unofficial Trends/news providers public until the provider-authorization gate in issue #22 is resolved.
 
 ## Probes

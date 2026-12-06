@@ -1,5 +1,9 @@
+import asyncio
 import json
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from http.client import IncompleteRead
 from types import SimpleNamespace
 from urllib.error import HTTPError
 
@@ -142,7 +146,7 @@ def test_context_client_blocks_redirects_instead_of_forwarding_bearer(monkeypatc
             302,
             "Found",
             {"location": "https://evil.example.test/context"},
-            SimpleNamespace(read=lambda size=-1: error_body),
+            SimpleNamespace(read=lambda size=-1: error_body, close=lambda: None),
         )
 
     monkeypatch.setattr(digestseo, "_open_no_redirects", fake_open)
@@ -194,7 +198,7 @@ def test_context_client_maps_project_not_found_without_echoing_remote_details(mo
             404,
             "Not Found",
             {},
-            SimpleNamespace(read=lambda size=-1: body),
+            SimpleNamespace(read=lambda size=-1: body, close=lambda: None),
         )
 
     monkeypatch.setattr(digestseo, "_open_no_redirects", fake_open)
@@ -266,3 +270,270 @@ async def test_invalid_explicit_credential_does_not_fall_back_to_request_or_tran
             project_id="project_1", keywords=["seo"], authorization_header=header,
         )
     assert exc.value.status == 401
+
+
+@pytest.mark.parametrize("abandon", ["timeout", "cancel"])
+def test_context_queued_abandonment_never_starts_transport(monkeypatch, abandon):
+    slot = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(digestseo, "_CONTEXT_WORKER_SLOTS", slot, raising=False)
+    monkeypatch.setattr(digestseo, "CONTEXT_TIMEOUT_SECONDS", 0.05 if abandon == "timeout" else 10)
+    calls = []
+
+    def fake_post(**kwargs):
+        calls.append(kwargs["project_id"])
+        return {"project": {"id": kwargs["project_id"]}}
+
+    monkeypatch.setattr(digestseo, "_post_context_sync", fake_post)
+
+    async def call():
+        return await digestseo.fetch_digestseo_project_context(
+            project_id="project_1", keywords=["seo"], authorization_header="Bearer synthetic",
+        )
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        entered = asyncio.Event()
+        release = threading.Event()
+
+        def occupy():
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(5)
+
+        blocker = loop.run_in_executor(None, occupy)
+        task = None
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            task = asyncio.create_task(call())
+            await asyncio.sleep(0)
+            assert not slot.acquire(blocking=False), "Queued context must own a physical slot"
+            if abandon == "cancel":
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            else:
+                with pytest.raises(digestseo.DigestSeoContextError) as caught:
+                    await task
+                assert caught.value.code == "digestseo_timeout"
+            for _ in range(20):
+                with pytest.raises(digestseo.DigestSeoContextError) as caught:
+                    await call()
+                assert caught.value.code == "digestseo_context_busy"
+            assert not calls
+        finally:
+            release.set()
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            await blocker
+        async def drained():
+            while not slot.acquire(blocking=False):
+                await asyncio.sleep(0.005)
+            slot.release()
+        await asyncio.wait_for(drained(), 3)
+        assert not calls
+        monkeypatch.setattr(digestseo, "CONTEXT_TIMEOUT_SECONDS", 2)
+        assert await call() == {"project": {"id": "project_1"}}
+        assert calls == ["project_1"]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 408, 429, 500, 503])
+def test_context_http_errors_never_read_or_expose_untrusted_error_bodies(status):
+    closed = []
+
+    def forbidden_read(*args):
+        raise AssertionError("Private downstream error payload must not be read")
+
+    error = HTTPError(
+        "https://example.test/context", status, "SYNTHETIC_PRIVATE_MESSAGE", {},
+        SimpleNamespace(read=forbidden_read, close=lambda: closed.append(True)),
+    )
+    result = digestseo._http_error(error)
+    assert result.status == status
+    assert "SYNTHETIC" not in str(result) + result.code
+    assert closed == [True]
+
+
+@pytest.mark.parametrize("url", [
+    "http://example.test/context", "https://user@example.test/context",
+    "https://example.test:/context", "https://example.test:99999/context",
+    "https://example.test/context?", "https://example.test/context#",
+    "https://example.test/a\nb", "https://example.test\\@other.test/context",
+    "https://example%2etest/context",
+])
+async def test_context_override_is_validated_before_bearer_dispatch(monkeypatch, url):
+    def forbidden(**kwargs):
+        raise AssertionError("Unsafe context endpoint must not receive credentials")
+
+    monkeypatch.setattr(digestseo, "_post_context_sync", forbidden)
+    with pytest.raises(ValueError):
+        await digestseo.fetch_digestseo_project_context(
+            project_id="project_1", keywords=["seo"], authorization_header="Bearer synthetic",
+            context_url=url,
+        )
+
+
+@pytest.mark.parametrize("body", [
+    b'{"project":{"id":"a","id":"b"}}',
+    b'{"project":{},"project":{}}',
+    b'{"value":NaN}',
+    b'{"value":1e999}',
+    b"[" * 1500 + b"]" * 1500,
+    b'{"value":' + b"9" * 5000 + b"}",
+])
+def test_context_rejects_ambiguous_or_malformed_json(body):
+    with pytest.raises(digestseo.DigestSeoContextError) as caught:
+        digestseo._decode_json(body)
+    assert caught.value.code == "digestseo_invalid_response"
+
+
+async def test_running_context_retains_slot_until_physical_completion(monkeypatch):
+    slot = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(digestseo, "_CONTEXT_WORKER_SLOTS", slot)
+    entered = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    calls = []
+
+    def fake_post(**kwargs):
+        calls.append(kwargs["project_id"])
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(5)
+        return {"project": {"id": kwargs["project_id"]}}
+
+    monkeypatch.setattr(digestseo, "_post_context_sync", fake_post)
+
+    async def call():
+        return await digestseo.fetch_digestseo_project_context(
+            project_id="project_1", keywords=["seo"], authorization_header="Bearer synthetic",
+        )
+
+    task = asyncio.create_task(call())
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        for _ in range(20):
+            with pytest.raises(digestseo.DigestSeoContextError) as caught:
+                await call()
+            assert caught.value.code == "digestseo_context_busy"
+        assert calls == ["project_1"]
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def drained():
+        while not slot.acquire(blocking=False):
+            await asyncio.sleep(0.005)
+        slot.release()
+
+    await asyncio.wait_for(drained(), 3)
+    assert await call() == {"project": {"id": "project_1"}}
+    assert calls == ["project_1", "project_1"]
+
+
+def test_context_queued_expired_credential_is_never_forwarded(monkeypatch):
+    slot = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(digestseo, "_CONTEXT_WORKER_SLOTS", slot)
+    clock = [1000]
+    monkeypatch.setattr(digestseo, "time", SimpleNamespace(time=lambda: clock[0]))
+    request = _request_with_bearer(["Bearer verified"], verified="verified", expires_at=1001)
+    monkeypatch.setattr(digestseo, "get_http_request", lambda: request)
+
+    def forbidden(**kwargs):
+        raise AssertionError("Expired credential reached transport")
+
+    monkeypatch.setattr(digestseo, "_post_context_sync", forbidden)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        entered = asyncio.Event()
+        release = threading.Event()
+
+        def occupy():
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(5)
+
+        blocker = loop.run_in_executor(None, occupy)
+        task = None
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            task = asyncio.create_task(digestseo.fetch_digestseo_project_context(
+                project_id="project_1", keywords=["seo"],
+            ))
+            await asyncio.sleep(0)
+            assert not slot.acquire(blocking=False)
+            clock[0] = 1002
+            release.set()
+            with pytest.raises(digestseo.DigestSeoContextError) as caught:
+                await asyncio.wait_for(task, 3)
+            assert caught.value.status == 401
+        finally:
+            release.set()
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            await blocker
+
+    asyncio.run(scenario())
+
+
+def test_context_transport_disables_inherited_proxies_and_redirects(monkeypatch):
+    sentinel = object()
+    request = object()
+    monkeypatch.setenv("HTTPS_PROXY", "http://synthetic-proxy.test:8080")
+
+    def fake_builder(*handlers):
+        assert len(handlers) == 2
+        assert isinstance(handlers[0], digestseo.ProxyHandler)
+        assert handlers[0].proxies == {}
+        assert isinstance(handlers[1], digestseo._NoRedirectHandler)
+        assert handlers[1].redirect_request(None, None, 302, "", {}, "https://other.test") is None
+
+        def open_request(received, *, timeout):
+            assert received is request
+            assert timeout == 12
+            return sentinel
+
+        return SimpleNamespace(open=open_request)
+
+    monkeypatch.setattr(digestseo, "build_opener", fake_builder)
+    assert digestseo._open_no_redirects(request, 12) is sentinel
+
+
+@pytest.mark.parametrize("keywords", [
+    ["x" * 1025],
+    [chr(0x1F600) * 1024] * 5,
+])
+async def test_context_rejects_overlong_keyword_or_encoded_request(monkeypatch, keywords):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Oversized context request must not reach network")
+
+    monkeypatch.setattr(digestseo, "_open_no_redirects", forbidden)
+    with pytest.raises(digestseo.DigestSeoContextError) as caught:
+        await digestseo.fetch_digestseo_project_context(
+            project_id="project_1", keywords=keywords, authorization_header="Bearer synthetic",
+        )
+    assert caught.value.code == "digestseo_request_too_large"
+    assert caught.value.status == 400
+
+
+def test_context_incomplete_read_is_sanitized(monkeypatch):
+    class BrokenResponse(FakeResponse):
+        def read(self, size=-1):
+            raise IncompleteRead(b"SYNTHETIC_PRIVATE_RESPONSE")
+
+    monkeypatch.setattr(digestseo, "_open_no_redirects", lambda *args: BrokenResponse({}))
+    with pytest.raises(digestseo.DigestSeoContextError) as caught:
+        digestseo._post_context_sync(
+            url="https://example.test/context", authorization="Bearer synthetic",
+            project_id="project_1", keywords=["seo"], days=28,
+        )
+    assert caught.value.status == 503
+    assert "SYNTHETIC_PRIVATE_RESPONSE" not in str(caught.value)

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import threading
 from time import perf_counter
 
 import fastmcp
@@ -34,6 +36,68 @@ from mcp_trendpulse.observability import (
 
 logger = logging.getLogger(__name__)
 REMOTE_SERVICE_NAME = "trendpulse-by-digestseo"
+MAX_MCP_REQUEST_BYTES = 1024 * 1024
+MAX_IN_FLIGHT_MCP_REQUESTS = 32
+MCP_BODY_TIMEOUT_SECONDS = 10
+
+
+class _IngressRejected(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        self.status = status
+        self.code = code
+        self.message = message
+
+
+def _oversized_body() -> _IngressRejected:
+    return _IngressRejected(413, "request_too_large", "MCP request exceeds the allowed size.")
+
+
+def _invalid_body() -> _IngressRejected:
+    return _IngressRejected(400, "invalid_request", "Invalid MCP request body framing.")
+
+
+async def _read_mcp_body(request: Request, receive: Receive) -> bytes | None:
+    lengths = request.headers.getlist("content-length")
+    declared = None
+    if lengths:
+        if len(lengths) != 1 or request.headers.getlist("transfer-encoding"):
+            raise _invalid_body()
+        length = lengths[0]
+        if not length.isascii() or not length.isdecimal():
+            raise _invalid_body()
+        # Compare as bounded decimal text before converting to an integer.
+        digits = length.lstrip("0") or "0"
+        maximum = str(MAX_MCP_REQUEST_BYTES)
+        if len(digits) > len(maximum) or (len(digits) == len(maximum) and digits > maximum):
+            raise _oversized_body()
+        declared = int(digits)
+
+    body = bytearray()
+    deadline = asyncio.get_running_loop().time() + MCP_BODY_TIMEOUT_SECONDS
+    try:
+        async with asyncio.timeout_at(deadline):
+            while True:
+                # The explicit check also covers a receive implementation that
+                # returns immediately without yielding on a sequence of frames.
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise TimeoutError
+                message = await receive()
+                if message["type"] == "http.disconnect":
+                    return None
+                if message["type"] != "http.request":
+                    raise _invalid_body()
+                chunk = message.get("body", b"")
+                if len(body) + len(chunk) > MAX_MCP_REQUEST_BYTES:
+                    raise _oversized_body()
+                if declared is not None and len(body) + len(chunk) > declared:
+                    raise _invalid_body()
+                body.extend(chunk)
+                if not message.get("more_body", False):
+                    if declared is not None and len(body) != declared:
+                        raise _invalid_body()
+                    return bytes(body)
+    except TimeoutError:
+        raise _IngressRejected(408, "request_timeout", "MCP request body did not arrive in time.") from None
 
 
 class TrendPulseRemoteASGI:
@@ -48,6 +112,7 @@ class TrendPulseRemoteASGI:
         self.inner_app = inner_app
         self.settings = settings
         self.auth_settings = auth_settings
+        self._request_slots = threading.BoundedSemaphore(MAX_IN_FLIGHT_MCP_REQUESTS)
         self.security = TransportSecurityMiddleware(
             TransportSecuritySettings(
                 enable_dns_rebinding_protection=True,
@@ -71,6 +136,7 @@ class TrendPulseRemoteASGI:
         request_token = set_request_id(request_id)
         started = perf_counter()
         status_code = 500
+        admitted = False
 
         async def send_with_request_id(message: Message) -> None:
             nonlocal status_code
@@ -122,9 +188,47 @@ class TrendPulseRemoteASGI:
                     )
                     await response(scope, receive, send_with_request_id)
                     return
+                admitted = self._request_slots.acquire(blocking=False)
+                if not admitted:
+                    response = JSONResponse(
+                        {"error": "server_busy", "error_description": "MCP request capacity is full; retry later."},
+                        status_code=503,
+                    )
+                    await response(scope, receive, send_with_request_id)
+                    return
+
+                if scope.get("method") == "POST":
+                    try:
+                        body = await _read_mcp_body(request, receive)
+                    except _IngressRejected as exc:
+                        response = JSONResponse(
+                            {"error": exc.code, "error_description": exc.message},
+                            status_code=exc.status,
+                        )
+                        await response(scope, receive, send_with_request_id)
+                        return
+                    if body is None:
+                        # The peer disconnected before sending a complete body.
+                        # 499 is an internal telemetry label, not a response.
+                        status_code = 499
+                        return
+
+                    replayed = False
+
+                    async def replay_receive() -> Message:
+                        nonlocal replayed
+                        if not replayed:
+                            replayed = True
+                            return {"type": "http.request", "body": body, "more_body": False}
+                        return await receive()
+
+                    await self.inner_app(scope, replay_receive, send_with_request_id)
+                    return
 
             await self.inner_app(scope, receive, send_with_request_id)
         finally:
+            if admitted:
+                self._request_slots.release()
             if self._is_mcp_path(path):
                 method = scope.get("method", "")
                 if method not in ("GET", "POST", "DELETE", "HEAD", "OPTIONS", "PUT", "PATCH", "CONNECT", "TRACE"):

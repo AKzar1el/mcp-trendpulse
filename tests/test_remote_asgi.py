@@ -1,9 +1,11 @@
+import asyncio
 import logging
 import re
 
 import pytest
 from starlette.testclient import TestClient
 
+from mcp_trendpulse import asgi
 from mcp_trendpulse.asgi import REMOTE_SERVICE_NAME, create_app
 from mcp_trendpulse.config import (
     DEFAULT_HTTP_ALLOWED_HOSTS,
@@ -162,3 +164,165 @@ def test_remote_mcp_is_stateless_and_sampling_disabled():
     assert mcp_route.methods == {"POST", "DELETE"}
     assert app.inner_app.state.trendpulse_sampling_enabled is False
     assert app.inner_app.state.trendpulse_auth_settings.mode == "disabled"
+
+
+def _scope(headers=(), path="/mcp"):
+    return {
+        "type": "http", "method": "POST", "path": path,
+        "headers": [(b"host", b"allowed.test"), (b"content-type", b"application/json"), *headers],
+    }
+
+
+async def _invoke(app, messages, *, headers=(), path="/mcp"):
+    queue = iter(messages)
+    responses = []
+
+    async def receive():
+        return next(queue)
+
+    async def send(message):
+        responses.append(message)
+
+    await app(_scope(headers, path), receive, send)
+    return responses
+
+
+def _body(data, more=False):
+    return {"type": "http.request", "body": data, "more_body": more}
+
+
+async def _ok(send):
+    await send({"type": "http.response.start", "status": 200, "headers": []})
+    await send({"type": "http.response.body", "body": b"ok"})
+
+
+@pytest.mark.parametrize("headers,messages,status", [
+    ([(b"content-length", b"9")], [], 413),
+    ([(b"content-length", b"1"), (b"content-length", b"1")], [], 400),
+    ([(b"content-length", b"invalid")], [], 400),
+    ([(b"content-length", b"1"), (b"transfer-encoding", b"chunked")], [], 400),
+    ([(b"content-length", b"9" * 5000)], [], 413),
+    ([], [_body(b"12345", True), _body(b"6789")], 413),
+    ([(b"content-length", b"3")], [_body(b"1234")], 400),
+    ([(b"content-length", b"3")], [_body(b"12")], 400),
+])
+async def test_ingress_rejects_malformed_or_oversized_body_before_dispatch(monkeypatch, headers, messages, status):
+    monkeypatch.setattr(asgi, "MAX_MCP_REQUEST_BYTES", 8, raising=False)
+
+    async def forbidden(*args):
+        raise AssertionError("Rejected request reached the MCP SDK")
+
+    app = asgi.TrendPulseRemoteASGI(forbidden, remote_settings(), disabled_auth_settings())
+    response = await _invoke(app, messages, headers=headers)
+    assert response[0]["status"] == status
+    assert (b"cache-control", b"no-store") in response[0]["headers"]
+    assert b"12345" not in response[1]["body"]
+
+
+async def test_ingress_replays_exact_bounded_body_and_preserves_disconnect(monkeypatch):
+    monkeypatch.setattr(asgi, "MAX_MCP_REQUEST_BYTES", 8, raising=False)
+
+    async def inner(scope, receive, send):
+        assert await receive() == _body(b"12345678")
+        assert await receive() == {"type": "http.disconnect"}
+        await _ok(send)
+
+    app = asgi.TrendPulseRemoteASGI(inner, remote_settings(), disabled_auth_settings())
+    response = await _invoke(app, [
+        _body(b"123", True), _body(b"45678"), {"type": "http.disconnect"},
+    ], headers=[(b"content-length", b"8")])
+    assert response[0]["status"] == 200
+
+
+async def test_ingress_timeout_and_disconnect_release_admission(monkeypatch):
+    monkeypatch.setattr(asgi, "MAX_IN_FLIGHT_MCP_REQUESTS", 1, raising=False)
+    monkeypatch.setattr(asgi, "MCP_BODY_TIMEOUT_SECONDS", 0.05, raising=False)
+    calls = []
+
+    async def inner(scope, receive, send):
+        calls.append(await receive())
+        await _ok(send)
+
+    app = asgi.TrendPulseRemoteASGI(inner, remote_settings(), disabled_auth_settings())
+    responses = []
+
+    async def stalled():
+        await asyncio.Event().wait()
+
+    async def send(message):
+        responses.append(message)
+
+    await asyncio.wait_for(app(_scope(), stalled, send), 2)
+    assert responses[0]["status"] == 408
+    assert await _invoke(app, [{"type": "http.disconnect"}]) == []
+    assert (await _invoke(app, [_body(b"{}")]))[0]["status"] == 200
+    assert calls == [_body(b"{}")]
+
+
+@pytest.mark.parametrize("capacity,waves", [(4, 32), (32, 16)])
+async def test_ingress_sustained_waves_have_bounded_admission_and_recover(monkeypatch, capacity, waves):
+    monkeypatch.setattr(asgi, "MAX_IN_FLIGHT_MCP_REQUESTS", capacity, raising=False)
+    active = peak = accepted = rejected = 0
+    release = asyncio.Event()
+    full = asyncio.Event()
+
+    async def inner(scope, receive, send):
+        nonlocal active, peak, accepted
+        assert await receive() == _body(b"{}")
+        active += 1
+        accepted += 1
+        peak = max(peak, active)
+        if active == capacity:
+            full.set()
+        try:
+            await release.wait()
+            await _ok(send)
+        finally:
+            active -= 1
+
+    app = asgi.TrendPulseRemoteASGI(inner, remote_settings(), disabled_auth_settings())
+    for _ in range(waves):
+        release.clear()
+        full.clear()
+        tasks = [asyncio.create_task(_invoke(app, [_body(b"{}")])) for _ in range(capacity)]
+        try:
+            await asyncio.wait_for(full.wait(), 2)
+            # Rejected requests have no receive messages: they must not read bodies.
+            overflow = await asyncio.wait_for(
+                asyncio.gather(*(_invoke(app, []) for _ in range(capacity * 3))), 3,
+            )
+            assert all(response[0]["status"] == 503 for response in overflow)
+            rejected += len(overflow)
+            assert (await _invoke(app, [], path="/health"))[0]["status"] == 200
+        finally:
+            release.set()
+            completed = await asyncio.wait_for(asyncio.gather(*tasks), 2)
+        assert all(response[0]["status"] == 200 for response in completed)
+        assert active == 0
+    assert (accepted, rejected, peak) == (capacity * waves, capacity * waves * 3, capacity)
+
+
+async def test_ingress_cancellation_does_not_strand_slot(monkeypatch):
+    monkeypatch.setattr(asgi, "MAX_IN_FLIGHT_MCP_REQUESTS", 1, raising=False)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def inner(scope, receive, send):
+        await receive()
+        entered.set()
+        await release.wait()
+        await _ok(send)
+
+    app = asgi.TrendPulseRemoteASGI(inner, remote_settings(), disabled_auth_settings())
+    task = asyncio.create_task(_invoke(app, [_body(b"{}")]))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    assert (await _invoke(app, [_body(b"{}")]))[0]["status"] == 200

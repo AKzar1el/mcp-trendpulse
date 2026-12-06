@@ -151,3 +151,4 @@ jobs:
           tests/test_remote_asgi.py
           tests/test_remote_auth.py
           tests/test_digestseo_context.py
+          tests/test_mjau_v2_postmerge_concurrent.py
