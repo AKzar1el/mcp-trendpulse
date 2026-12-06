@@ -399,6 +399,31 @@ async def test_process_gnews_articles_preserves_real_extracted_title(monkeypatch
     assert article.title == "Publisher's canonical title"
 
 
+@pytest.mark.parametrize("feed_title", [None, 42, True, ["headline"], {"title": "headline"}, "   "])
+async def test_process_gnews_articles_does_not_invent_title_from_malformed_feed(monkeypatch, feed_title):
+    article = SimpleNamespace(title="", text="Valid article body", publish_date=None)
+    monkeypatch.setattr(news, "download_article", AsyncMock(return_value=article))
+
+    result = await news.process_gnews_articles(
+        [{"url": "https://example.com/article", "title": feed_title}], nlp=False
+    )
+
+    assert result == [article]
+    assert article.title == ""
+
+
+async def test_process_gnews_articles_restores_valid_feed_title(monkeypatch):
+    article = SimpleNamespace(title="", text="Valid article body", publish_date=None)
+    monkeypatch.setattr(news, "download_article", AsyncMock(return_value=article))
+
+    result = await news.process_gnews_articles(
+        [{"url": "https://example.com/article", "title": "  Actual headline  "}], nlp=False
+    )
+
+    assert result == [article]
+    assert article.title == "Actual headline"
+
+
 async def test_invalid_news_topic_is_rejected_before_provider_call(monkeypatch):
     provider_factory = Mock()
     monkeypatch.setattr(news, "_new_google_news", provider_factory)

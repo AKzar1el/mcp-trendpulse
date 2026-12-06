@@ -267,7 +267,10 @@ def _validated_region_resolution(resolution: str) -> str:
 
 def _restore_feed_title_if_placeholder(article: newspaper.Article, gnews_article: dict) -> None:
     """Prefer Google News' title when extraction returns a generic challenge-page title."""
-    feed_title = str(gnews_article.get("title") or "").strip()
+    raw_feed_title = gnews_article.get("title")
+    if not isinstance(raw_feed_title, str):
+        return
+    feed_title = raw_feed_title.strip()
     article_title = str(getattr(article, "title", "") or "").strip()
     if feed_title and (not article_title or article_title.casefold() in _ARTICLE_TITLE_PLACEHOLDERS):
         article.title = feed_title
