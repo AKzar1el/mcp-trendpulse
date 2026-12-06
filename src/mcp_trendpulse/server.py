@@ -10,6 +10,7 @@ from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
 from fastmcp.server.middleware.error_handling import ErrorHandlingMiddleware
 from pydantic import BaseModel, Field, model_serializer
 from mcp_trendpulse._optional_callbacks import OptionalCallbackPool
+from mcp_trendpulse._transport_log_privacy import transport_log_privacy
 from mcp_trendpulse.config import GOOGLE_NEWS_MAX_RESULTS, GOOGLE_TRENDS_MAX_RESULTS, load_environment
 from mcp_trendpulse.news import BrowserManager, _enrich_article_nlp, normalize_trending_geo
 from mcp_trendpulse.middleware import ProviderErrorMiddleware
@@ -1038,4 +1039,5 @@ async def get_categories(
 
 
 def main():
-    mcp.run()
+    with transport_log_privacy():
+        mcp.run()

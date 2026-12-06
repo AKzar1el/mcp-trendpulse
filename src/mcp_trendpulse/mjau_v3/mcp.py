@@ -10,6 +10,7 @@ from typing import Any
 
 from fastmcp import FastMCP
 
+from mcp_trendpulse._transport_log_privacy import transport_log_privacy
 from mcp_trendpulse.mjau_v3.budgeted_sources import (
     osv_package_ids, wikidata_identity,
 )
@@ -81,7 +82,8 @@ def mjau_v3_osv_advisory_ids(
 
 
 def main() -> None:
-    mjau_v3_mcp.run(transport="stdio")
+    with transport_log_privacy():
+        mjau_v3_mcp.run(transport="stdio")
 
 
 if __name__ == "__main__":

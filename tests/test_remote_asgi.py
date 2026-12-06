@@ -139,6 +139,18 @@ def test_mcp_http_log_is_bounded_and_does_not_log_request_body(caplog):
     assert secret not in log_line
 
 
+def test_unknown_http_method_is_not_logged_verbatim(caplog):
+    app = create_app(remote_settings(), disabled_auth_settings())
+    secret = "PRIVATELOGMETHOD"
+    with caplog.at_level(logging.INFO, logger="mcp_trendpulse.asgi"):
+        with TestClient(app, base_url="http://allowed.test") as client:
+            client.request(secret, "/mcp")
+    records = [record.getMessage() for record in caplog.records if "mcp_http_request" in record.getMessage()]
+    assert len(records) == 1
+    assert "method=OTHER" in records[0]
+    assert secret not in records[0]
+
+
 def test_remote_mcp_is_stateless_and_sampling_disabled():
     app = create_app(remote_settings(), disabled_auth_settings())
     mcp_route = next(

@@ -7,6 +7,7 @@ This runbook covers the remote **TrendPulse by DigestSEO** MCP service. It does 
 - Run the hosted service from the hardened container image.
 - Keep `TRENDPULSE_BROWSER_SANDBOX=true`.
 - Run one Uvicorn worker per container and scale with replicas.
+- Use the dedicated container launcher (`python -m mcp_trendpulse.remote`), which disables raw access logs and applies the [transport log privacy policy](intelligence-transport-log-privacy.md). External ASGI hosting requires separate log configuration.
 - Public deployments use `TRENDPULSE_AUTH_MODE=clerk`; `disabled` is only for controlled local/private testing.
 - Keep Host and Origin allowlists explicit.
 - Do not make the current unofficial Trends/news providers public until the provider-authorization gate in issue #22 is resolved.
@@ -33,7 +34,7 @@ Both probe responses include an opaque `x-request-id` header for incident correl
 
 ## Privacy-safe log events
 
-The hosted runtime emits two TrendPulse-specific operational events.
+The hosted runtime emits privacy-minimized TrendPulse-specific operational events. Dependency diagnostics are minimized by the dedicated launcher; proxy logs, tracing and custom handlers require separate review.
 
 ### `mcp_http_request`
 

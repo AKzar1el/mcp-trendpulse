@@ -22,6 +22,8 @@ Disabling tracebacks does not guarantee omission of exception messages
 in the SDK's own logs. This slice does not change framework exception
 mapping or globally suppress other libraries' diagnostics.
 
+See [V8.04j transport log privacy](intelligence-transport-log-privacy.md) for the subsequent dedicated-launcher policy and its remaining boundaries.
+
 This is targeted application-log minimization, not certification of every
 SDK, transport, third-party library, hosted access log, tracing exporter,
 process configuration or operator terminal output. Raw evidence in tool

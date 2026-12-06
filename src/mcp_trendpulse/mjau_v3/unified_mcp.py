@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from fastmcp import FastMCP
 
+from mcp_trendpulse._transport_log_privacy import transport_log_privacy
 from mcp_trendpulse.server import (
     COMMUNITY_SERVER_INSTRUCTIONS,
     lifespan as community_lifespan,
@@ -51,7 +52,8 @@ unified_mcp.mount(mjau_v3_mcp)
 
 
 def main() -> None:
-    unified_mcp.run(transport="stdio")
+    with transport_log_privacy():
+        unified_mcp.run(transport="stdio")
 
 
 if __name__ == "__main__":
