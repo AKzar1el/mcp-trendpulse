@@ -297,10 +297,14 @@ async def probe_sources(session: ClientSession) -> list[dict[str, Any]]:
             raise AssertionError("Source was incorrectly promoted to purchasing proof")
         if not first.get("source_documentation") or not first.get("retrieved_at"):
             raise AssertionError("Provider provenance or observation date missing")
-        projections = first.get("observations") or {}
-        samples = projections.get("sample") or []
+        projections = first.get("observations")
+        if not isinstance(projections, dict):
+            raise AssertionError(f"{source}: no usable evidence rows")
+        samples = projections.get("sample")
         count = projections.get("record_count")
-        if not isinstance(count, int) or count < 1 or not samples:
+        if (type(count) is not int or count < 1 or not isinstance(samples, list)
+                or not samples or len(samples) > count
+                or any(not isinstance(row, dict) or not row for row in samples)):
             raise AssertionError(f"{source}: no usable evidence rows")
         now = time.perf_counter()
         second = await call(session, {**arguments, "execute": True})
@@ -309,6 +313,11 @@ async def probe_sources(session: ClientSession) -> list[dict[str, Any]]:
             raise AssertionError("Repeated source query did not use cache")
         if second.get("retrieved_at") != first.get("retrieved_at"):
             raise AssertionError("Replay unexpectedly changed retrieval time")
+        # A cache-hit flag alone cannot establish that the same evidence was replayed.
+        for field in ("source", "status", "source_url", "source_documentation",
+                      "evidence_level", "observations"):
+            if json.dumps(second.get(field), sort_keys=True) != json.dumps(first.get(field), sort_keys=True):
+                raise AssertionError(f"Replay unexpectedly changed {field}")
         sample_text = json.dumps(samples, ensure_ascii=False).lower()
         row = {
             "source": source, "source_class": signal_class,
