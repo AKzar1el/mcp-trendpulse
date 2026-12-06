@@ -2623,6 +2623,27 @@ def test_brief_review_rejects_oversized_file_without_loading_entire_input(tmp_pa
     assert "exceeds 1 MiB" in result.output
 
 
+@pytest.mark.parametrize("command", ["brief-review", "brief-compare", "brief-audit"])
+def test_saved_brief_rejects_excessive_json_nesting_without_partial_output(tmp_path, command):
+    malformed = tmp_path / "nested.json"
+    malformed.write_text("[" * 10000 + "0" + "]" * 10000, encoding="utf-8")
+    destination = tmp_path / "report.json"
+    if command == "brief-review":
+        args = [command, "--evidence", str(malformed)]
+    else:
+        good = _saved_mock_brief(tmp_path)
+        if command == "brief-compare":
+            args = [command, "--before", str(good), "--after", str(malformed)]
+        else:
+            args = [command, "--evidence", str(good), "--evidence", str(malformed)]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [*args, "--format", "json", "--output-file", str(destination)])
+    assert result.exit_code == 1
+    assert "nesting" in result.output.lower()
+    assert "failed" in result.output.lower()
+    assert not destination.exists()
+
+
 def test_brief_review_json_reports_structured_complete_coverage_offline(tmp_path):
     target = _saved_mock_brief(tmp_path)
     before = target.read_bytes()

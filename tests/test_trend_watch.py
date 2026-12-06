@@ -313,6 +313,27 @@ def test_watch_preview_invalid_evidence_preserves_alert_history(tmp_path):
     assert store.get(rule.id).last_alert_date is None
 
 
+@pytest.mark.parametrize("command", ["evaluate", "backtest", "preview-all"])
+def test_watch_rejects_excessive_json_nesting_without_state_changes(tmp_path, monkeypatch, command):
+    monkeypatch.setenv("TRENDPULSE_WATCH_DIR", str(tmp_path))
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    path = tmp_path / "nested.json"
+    path.write_text("[" * 10000 + "0" + "]" * 10000, encoding="utf-8")
+    args = ["watch", command, "--evidence", str(path)]
+    if command != "preview-all":
+        args.extend(["--id", rule.id])
+    destination = tmp_path / "report.json"
+    if command != "evaluate":
+        args.extend(["--output-file", str(destination)])
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 1
+    assert "nesting" in result.output.lower()
+    assert not result.output.lstrip().startswith("{")
+    assert not destination.exists()
+    assert store.get(rule.id) == rule
+
+
 def test_watch_backtest_walks_historical_windows_with_virtual_cooldown(tmp_path):
     store = WatchStore(tmp_path)
     rule = store.create(keyword="AI", market="US", window=2, cooldown_days=3)

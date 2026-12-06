@@ -79,6 +79,25 @@ def test_rss_review_rejects_malformed_source_without_report(tmp_path, change):
     assert '"summary"' not in result.output
 
 
+@pytest.mark.parametrize("command", ["rss-review", "rss-compare"])
+def test_saved_rss_rejects_excessive_json_nesting_without_partial_output(tmp_path, command):
+    malformed = tmp_path / "nested.json"
+    malformed.write_text("[" * 10000 + "0" + "]" * 10000, encoding="utf-8")
+    destination = tmp_path / "report.json"
+    if command == "rss-review":
+        args = [command, "--evidence", str(malformed)]
+    else:
+        valid = tmp_path / "valid.json"
+        valid.write_text(json.dumps(_capture([_headline()])), encoding="utf-8")
+        args = [command, "--older", str(valid), "--newer", str(malformed)]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("No provider I/O")):
+        result = CliRunner().invoke(cli, [*args, "--format", "json", "--output-file", str(destination)])
+    assert result.exit_code == 1
+    assert "nesting" in result.output.lower()
+    assert "failed" in result.output.lower()
+    assert not destination.exists()
+
+
 @pytest.mark.parametrize("field", ["title", "publisher"])
 @pytest.mark.parametrize("codepoint", [0xD800, 0xDFFF])
 @pytest.mark.parametrize("output_format", ["json", "markdown", "csv"])

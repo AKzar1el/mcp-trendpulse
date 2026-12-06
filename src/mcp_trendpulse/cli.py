@@ -253,6 +253,7 @@ def watch_evaluate(rule_id, evidence, dry_run):
               help="Save a new UTF-8 preview file without overwriting an existing report.")
 def watch_preview_all(evidence_files, output_format, output_file):
     """Preview all saved watches against supplied matching series without network calls."""
+    from mcp_trendpulse.evidence_json import load_evidence_json
     from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES, WatchStore, evaluate_watch, parse_evidence
 
     try:
@@ -274,7 +275,7 @@ def watch_preview_all(evidence_files, output_format, output_file):
             if len(payload) > MAX_EVIDENCE_BYTES:
                 raise ValueError("Evidence file exceeds 256 KiB")
             try:
-                envelope = json.loads(payload.decode("utf-8"))
+                envelope = load_evidence_json(payload)
             except (UnicodeError, json.JSONDecodeError) as exc:
                 raise ValueError("Evidence must be valid UTF-8 JSON") from exc
             if not isinstance(envelope, dict):
