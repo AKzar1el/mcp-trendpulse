@@ -494,6 +494,8 @@ class _DeferredUrlGNews(GNews):
     """Leave Google News RSS links unresolved for TrendPulse's article pipeline."""
 
     def _process(self, item):
+        if not isinstance(item, Mapping):
+            return None
         feed_source = item.get("source")
         source_url = feed_source.get("href") if isinstance(feed_source, dict) else None
         if not isinstance(source_url, str):
@@ -508,11 +510,12 @@ class _DeferredUrlGNews(GNews):
             return None
 
         url = item.get("link")
-        if not url:
+        if not isinstance(url, str) or not url.strip():
             return None
+        description = item.get("description")
         return {
             "title": item.get("title", ""),
-            "description": self._clean(item.get("description", "")),
+            "description": self._clean(description) if isinstance(description, str) and description else "",
             "published date": item.get("published", ""),
             "url": url,
             "publisher": item.get("source", " "),
