@@ -52,6 +52,9 @@ from mcp_trendpulse.errors import (
 )
 from mcp_trendpulse.provider_metrics import provider_metrics
 from mcp_trendpulse.google_news_safe_decode import decode_google_news_url_pinned
+from mcp_trendpulse.rss_evidence_validation import (
+    RSS_PUBLISHER_MAX_LENGTH, RSS_TITLE_MAX_LENGTH, RSS_URL_MAX_LENGTH, is_valid_rss_text,
+)
 from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
 from mcp_trendpulse.trends_rate_control import (
     install_trends_session_pacing,
@@ -1326,20 +1329,23 @@ async def _rss_headlines_from_feed(
             continue
         title = _decode_provider_text(item.get("title"))
         link = item.get("url")
-        if not isinstance(title, str) or not title.strip() or not isinstance(link, str):
+        if not is_valid_rss_text(title, max_length=RSS_TITLE_MAX_LENGTH) or not isinstance(link, str):
             continue
-        if not is_google_news_rss_url(link) or link in seen:
+        if len(link) > RSS_URL_MAX_LENGTH or not is_google_news_rss_url(link) or link in seen:
             continue
         published = _parse_news_publish_date(item.get("published date"))
         if published is None or not cutoff <= published <= reference_now:
             continue
         publisher = item.get("publisher")
         publisher_name = publisher.get("title") if isinstance(publisher, dict) else None
+        publisher_name = _decode_provider_text(publisher_name)
+        if not is_valid_rss_text(publisher_name, max_length=RSS_PUBLISHER_MAX_LENGTH):
+            publisher_name = None
         result.append({
             "title": title.strip(),
             "url": link,
             "publish_date": published.isoformat(),
-            "meta_site_name": _decode_provider_text(publisher_name) if isinstance(publisher_name, str) else None,
+            "meta_site_name": publisher_name,
             "meta_data": {
                 "content_level": "rss_headline_only",
                 "source": "google_news_rss",
