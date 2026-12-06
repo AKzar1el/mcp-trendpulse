@@ -129,6 +129,15 @@ async def test_get_trending_terms_full_data_decodes_nested_provider_display_text
         "https://[invalid/story",
         "https://example.com/has space",
         "https://example.com\\@evil.test/story",
+        "https://example.com:/story",
+        "https://example.com:abc/story",
+        "https://example.com:65536/story",
+        "https://example.com:0/story",
+        "https://[2001:db8::1]junk:443/story",
+        "https://example.com/story\u007f",
+        "https://example.com/story\u0080",
+        "https://example.com/story\ud800",
+        "\nhttps://example.com/story",
     ],
 )
 async def test_get_trending_terms_full_data_filters_unsafe_nested_news_urls(unsafe_url):

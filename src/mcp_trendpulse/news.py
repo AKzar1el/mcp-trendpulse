@@ -169,16 +169,28 @@ def _provider_identity_text(value: object) -> str | None:
 
 def _provider_web_link(value: object) -> str | None:
     """Expose only ordinary web links from optional provider metadata."""
+    # Check before stripping or parsing: URL parsers can silently discard controls.
+    if not isinstance(value, str) or any(
+        ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or 0xD800 <= ord(char) <= 0xDFFF
+        for char in value
+    ):
+        return None
     link = _provider_identity_text(value)
     if link is None or "\\" in link or any(char.isspace() for char in link):
         return None
     try:
         parsed = urlsplit(link)
+        port = parsed.port
+        authority = parsed.netloc
+        bracket_suffix = authority.partition("]")[2] if authority.startswith("[") else ""
         if (
             parsed.scheme not in ("http", "https")
             or not parsed.hostname
             or parsed.username is not None
             or parsed.password is not None
+            or port == 0
+            or authority.endswith(":")
+            or (bracket_suffix and not bracket_suffix.startswith(":"))
         ):
             return None
     except ValueError:
