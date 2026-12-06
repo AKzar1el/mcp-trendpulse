@@ -2,7 +2,7 @@
 name = "trendpulse-desktop"
 version = "0.3.1"
 requires-python = ">=3.11.5"
-dependencies = ["mcp-trendpulse==0.3.1"]
+dependencies = ["mcp-trendpulse==0.3.1", "lxml-html-clean>=0.4.7", "filelock>=4.3.0"]
 
 [tool.uv]
 package = false
