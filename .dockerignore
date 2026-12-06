@@ -9,6 +9,7 @@ __pycache__
 htmlcov
 dist
 build
+tools/mcp-conformance/
 .env
 .env.*
 *.log

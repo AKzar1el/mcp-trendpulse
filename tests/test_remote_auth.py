@@ -181,6 +181,26 @@ def test_build_remote_auth_provider_uses_clerk_jwt_contract():
     assert verifier.algorithm == "RS256"
 
 
+@pytest.mark.parametrize("variable", [
+    "TRENDPULSE_CLERK_ISSUER", "TRENDPULSE_CLERK_JWKS_URI", "TRENDPULSE_PUBLIC_BASE_URL",
+])
+@pytest.mark.parametrize("value", [
+    "https://@example.test", "https://example.test?", "https://example.test#",
+    "https://example.test:0", "https://example.test:", "https://example.test:99999",
+    "https://example%2etest", "https://exam\nple.test", "https://example.test\\@other.test",
+])
+def test_clerk_endpoints_reject_ambiguous_authorities(variable, value):
+    env = {
+        "TRENDPULSE_AUTH_MODE": "clerk",
+        "TRENDPULSE_CLERK_ISSUER": ISSUER,
+        "TRENDPULSE_CLERK_AUDIENCE": AUDIENCE,
+        "TRENDPULSE_PUBLIC_BASE_URL": PUBLIC_BASE_URL,
+        variable: value,
+    }
+    with pytest.raises(ValueError, match=variable):
+        get_remote_auth_settings(env)
+
+
 def test_clerk_mode_publishes_protected_resource_metadata_and_requires_bearer(monkeypatch):
     key_pair = RSAKeyPair.generate()
     provider = static_remote_auth(key_pair)

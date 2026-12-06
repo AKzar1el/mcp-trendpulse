@@ -113,17 +113,35 @@ def _normalize_http_path(raw_path: str) -> str:
     path = raw_path.strip()
     if not path.startswith("/"):
         raise ValueError("TRENDPULSE_HTTP_PATH must start with '/'.")
+    if "//" in path:
+        raise ValueError("TRENDPULSE_HTTP_PATH must be an unambiguous non-reserved HTTP path.")
     if path != "/":
         path = path.rstrip("/")
+    if (
+        not path.isascii() or any(ord(char) <= 32 or ord(char) == 127 for char in path)
+        or any(char in path for char in ("?", "#", "%", "\\"))
+        or any(part in (".", "..") for part in path.split("/"))
+        or path in ("/health", "/ready")
+        or path == "/.well-known" or path.startswith("/.well-known/")
+    ):
+        raise ValueError("TRENDPULSE_HTTP_PATH must be an unambiguous non-reserved HTTP path.")
     return path
 
 
 def _https_url(name: str, raw_value: str, *, origin_only: bool = False) -> str:
     value = raw_value.strip().rstrip("/")
-    parsed = urlsplit(value)
+    if not value.isascii() or any(ord(char) <= 32 or ord(char) == 127 for char in value) or "\\" in value:
+        raise ValueError(f"{name} must be an absolute HTTPS URL with an unambiguous authority.")
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        raise ValueError(f"{name} must be an absolute HTTPS URL with a valid authority.") from None
     if parsed.scheme != "https" or not parsed.hostname:
         raise ValueError(f"{name} must be an absolute HTTPS URL.")
-    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+    if parsed.netloc.endswith(":") or port == 0 or "%" in parsed.netloc:
+        raise ValueError(f"{name} must have a valid HTTPS authority.")
+    if parsed.username is not None or parsed.password is not None or "?" in value or "#" in value:
         raise ValueError(f"{name} must not include credentials, a query, or a fragment.")
     if origin_only and parsed.path not in {"", "/"}:
         raise ValueError(f"{name} must be an HTTPS origin without a path.")

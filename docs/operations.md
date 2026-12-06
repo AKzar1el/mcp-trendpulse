@@ -95,7 +95,9 @@ the account running the MCP. The SQLite cache holds at most 256 series with
 freshness bounds of 2 minutes, 30 minutes, 90 minutes, or two hours depending
 on the requested Trends window. Request scheduling allows at most 12 seconds
 of queueing before failing fast rather than exhausting hosted request timeouts.
-Errors in the shared store fall back to local pacing and are counted.
+Pre-dispatch shared-state failures reject admission rather than bypass
+coordination. Post-result cache publication or cleanup failures are
+counted; unresolved durable guards require explicit recovery.
 
 SQLite WAL is designed here for one trusted host on local disk. **Do not**
 point independent Kubernetes nodes or containers at an unsafe network
@@ -183,6 +185,10 @@ A candidate image should pass, in order:
 8. no new warning/error burst appears during smoke traffic.
 
 The repository's `Container` workflow automates the first six checks in controlled private mode.
+Its separate [offline authenticated acceptance gate](intelligence-hosted-acceptance.md)
+also exercises the six-tool catalog, TLS/JWKS, synthetic tenant context
+isolation and restart recovery with network isolation. Neither mode
+establishes production readiness or provider authorization.
 
 ## Secret/configuration handling
 

@@ -9,10 +9,13 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - "src/**"
+      - "scripts/verify_hosted_acceptance.py"
+      - "scripts/verify_packaged_contracts.py"
       - ".github/workflows/container.yml"
   push:
     branches:
       - main
+      - feat/trendpulse-v4-02-news-foundation
     paths:
       - ".dockerignore"
       - "Dockerfile"
@@ -20,6 +23,8 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - "src/**"
+      - "scripts/verify_hosted_acceptance.py"
+      - "scripts/verify_packaged_contracts.py"
       - ".github/workflows/container.yml"
 
 permissions:
@@ -29,6 +34,7 @@ jobs:
   build-and-smoke:
     name: Build and smoke test
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     steps:
       - name: Check out repository
@@ -52,6 +58,12 @@ jobs:
           assert not Path('/app/docs/mjau-v3').exists()
           assert importlib.util.find_spec('mcp_trendpulse.mjau_v3') is None
           "
+
+      - name: Verify authenticated hosted acceptance without external network
+        run: |
+          docker run --rm --init --network none \
+            --entrypoint python mcp-trendpulse:ci \
+            -I /app/scripts/verify_hosted_acceptance.py
 
       - name: Start container
         run: |

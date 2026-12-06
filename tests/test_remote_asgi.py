@@ -62,6 +62,16 @@ def test_remote_http_settings_are_fail_closed_and_normalized():
         get_remote_http_settings({"TRENDPULSE_HTTP_ALLOWED_HOSTS": " , "})
 
 
+@pytest.mark.parametrize("path", [
+    "/health", "/ready/", "/.well-known", "/.well-known/oauth-protected-resource/mcp",
+    "/mcp?x", "/mcp#", "/%6dcp", "/a/../mcp", "/a/./mcp", "//mcp",
+    "/mcp//", "/m\ncp", "/a\\mcp", "/a b",
+])
+def test_remote_http_settings_reject_reserved_or_ambiguous_paths(path):
+    with pytest.raises(ValueError, match="TRENDPULSE_HTTP_PATH"):
+        get_remote_http_settings({"TRENDPULSE_HTTP_PATH": path})
+
+
 def test_health_and_readiness_endpoints_have_unique_server_request_ids():
     app = create_app(remote_settings(), disabled_auth_settings())
     with TestClient(app, base_url="http://allowed.test") as client:
