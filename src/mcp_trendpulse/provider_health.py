@@ -90,6 +90,12 @@ class SourceHealth:
                     self._last_positive[source] = now
         return True
 
+    def record_catalog(self, source: str, outcome: str) -> bool:
+        # Keep caller-created Plan IDs from colliding with legacy labels.
+        if type(source) is not str or source not in CATALOG_SOURCES:
+            return False
+        return self.record(source, outcome)
+
     @staticmethod
     def _age(now: float, then: float | None) -> float | None:
         if then is None:

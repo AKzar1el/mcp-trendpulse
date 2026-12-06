@@ -1,5 +1,6 @@
 """Source observation recency uses only fixed labels and offline fixtures."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
@@ -51,6 +52,7 @@ def test_invalid_labels_and_clock_regression_are_not_fresh_observations():
     now = [100.0]
     health = SourceHealth(clock=lambda: now[0])
     assert not health.record("https://private.example/?key=sentinel", "observed")
+    assert not health.record_catalog("google_trends_http", "observed")
     with pytest.raises(ValueError, match="Unknown source-health outcome"):
         health.record("gleif", "secret query sentinel")
     assert "sentinel" not in str(health.snapshot())
@@ -156,9 +158,9 @@ def test_legacy_transport_and_library_return_have_distinct_evidence_scope(monkey
         delay_provider=lambda: 0, clock=lambda: 10.0, sleeper=lambda _: None,
         jitter=lambda: 0, shared_provider=lambda: None,
     )
-    pacer.send(lambda: SimpleNamespace(status_code=200))
+    pacer.send(lambda **_: SimpleNamespace(status_code=200))
     assert row(health, "google_trends_http")["last_completion_outcome"] == "http_success"
-    pacer.send(lambda: SimpleNamespace(status_code=503))
+    pacer.send(lambda **_: SimpleNamespace(status_code=503))
     assert row(health, "google_trends_http")["status"] == "recent_nonpositive_completion"
     assert news._call_google_news(SimpleNamespace(get_news=lambda _: []), "get_news", "private query") == []
     result = row(health, "google_news_gnews")
@@ -180,3 +182,47 @@ def test_invalid_latency_cannot_pollute_histogram(elapsed):
     with pytest.raises(ValueError, match="finite and non-negative"):
         metrics.observe_ms("news_feed", elapsed)
     assert metrics.snapshot()["latency_buckets_ms"] == {}
+
+
+
+def test_catalog_invalid_projection_records_negative_completion(monkeypatch, tmp_path):
+    health = SourceHealth()
+    monkeypatch.setattr(core, "source_health", health)
+
+    class Invalid(Response):
+        def read(self, *_):
+            return b'{"error":"private sentinel"}'
+
+    class Opener:
+        def open(self, request, *, timeout):
+            return Invalid()
+
+    monkeypatch.setattr(core, "build_opener", lambda *_: Opener())
+    plan = core.plan_source("gleif", keyword="sample")
+    result = core.collect(plan, cache=core.BudgetCache(tmp_path), fetch=True)
+    assert result["status"] == "invalid_source_shape"
+    report = row(health, "gleif")
+    assert report["last_completion_outcome"] == "invalid_source_shape"
+    assert report["last_positive_completion_age_seconds"] is None
+    assert "private sentinel" not in str(health.snapshot())
+
+
+def test_concurrent_recording_keeps_exact_counts_and_fixed_labels():
+    health = SourceHealth(clock=lambda: 100.0)
+
+    def record_batch(_):
+        for _ in range(100):
+            health.record_catalog("gleif", "observed")
+            health.record_catalog("gleif", "cache_hit")
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        list(executor.map(record_batch, range(4)))
+    result = row(health, "gleif")
+    assert result["outcome_counts"] == {"cache_hit": 400, "observed": 400}
+    assert result["last_positive_completion_age_seconds"] == 0
+
+
+def test_large_integer_latency_does_not_overflow_finite_check():
+    metrics = ProviderMetrics()
+    metrics.observe_ms("news_feed", 10 ** 400)
+    assert metrics.snapshot()["latency_buckets_ms"] == {"news_feed_gt_20000": 1}
