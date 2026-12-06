@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -12,7 +14,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from fastmcp.server.dependencies import get_http_headers
+from fastmcp.server.dependencies import get_http_request
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 
 
 DEFAULT_DIGESTSEO_CONTEXT_URL = "https://digestseo.com/api/trendpulse/context"
@@ -54,16 +57,50 @@ def get_digestseo_context_url(env: Mapping[str, str] | None = None) -> str:
     return value
 
 
+def _auth_required() -> DigestSeoContextError:
+    return DigestSeoContextError(
+        "DigestSEO project context requires an authenticated hosted MCP request.",
+        code="digestseo_auth_required",
+        status=401,
+    )
+
+
+def _normalize_bearer(authorization: str) -> str:
+    if authorization[:7].lower() != "bearer " or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", authorization[7:]):
+        raise _auth_required()
+    return f"Bearer {authorization[7:]}"
+
+
 def _current_bearer_header() -> str:
-    headers = get_http_headers(include={"authorization"})
-    authorization = headers.get("authorization", "").strip()
-    if not authorization.lower().startswith("bearer ") or len(authorization) <= 7:
+    # Do not use the flattened raw header map or a session/task token fallback.
+    # Require the SDK-verified user in this exact HTTP request's scope.
+    try:
+        request = get_http_request()
+    except RuntimeError:
+        raise _auth_required() from None
+    user = request.scope.get("user")
+    if not isinstance(user, AuthenticatedUser):
+        raise _auth_required()
+    token = user.access_token
+    headers = request.headers.getlist("authorization")
+    if (
+        len(headers) != 1
+        or headers[0][7:] != token.token
+        or (token.expires_at is not None and token.expires_at <= time.time())
+    ):
+        raise _auth_required()
+    return _normalize_bearer(headers[0])
+
+
+def require_project_identity(payload: dict[str, Any], expected_project_id: str) -> None:
+    """Reject missing or different project identity before exposing private data."""
+    project = payload.get("project")
+    if not isinstance(project, dict) or project.get("id") != expected_project_id:
         raise DigestSeoContextError(
-            "DigestSEO project context requires an authenticated hosted MCP request.",
-            code="digestseo_auth_required",
-            status=401,
+            "DigestSEO returned context for an unexpected or missing project.",
+            code="digestseo_project_mismatch",
+            status=502,
         )
-    return authorization
 
 
 def _read_bounded(response, max_bytes: int) -> bytes:  # noqa: ANN001
@@ -191,10 +228,13 @@ async def fetch_digestseo_project_context(
     if not normalized_project_id:
         raise ValueError("project_id must not be empty.")
     bounded_keywords = [str(keyword).strip() for keyword in keywords if str(keyword).strip()][:5]
-    authorization = authorization_header or _current_bearer_header()
+    # Explicit credentials are an internal injection seam, not an MCP argument.
+    authorization = (
+        _current_bearer_header() if authorization_header is None else _normalize_bearer(authorization_header)
+    )
     url = context_url or get_digestseo_context_url()
     bounded_days = max(7, min(90, int(days)))
-    return await asyncio.to_thread(
+    payload = await asyncio.to_thread(
         _post_context_sync,
         url=url,
         authorization=authorization,
@@ -202,3 +242,5 @@ async def fetch_digestseo_project_context(
         keywords=bounded_keywords,
         days=bounded_days,
     )
+    require_project_identity(payload, normalized_project_id)
+    return payload

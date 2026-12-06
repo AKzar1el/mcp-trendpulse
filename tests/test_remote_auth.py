@@ -1,4 +1,8 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Lock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastmcp.server.auth import RemoteAuthProvider
@@ -8,6 +12,7 @@ from pydantic import AnyHttpUrl
 from starlette.testclient import TestClient
 
 import mcp_trendpulse.asgi as asgi_module
+from mcp_trendpulse import digestseo, hosted
 from mcp_trendpulse.asgi import create_app
 from mcp_trendpulse.auth import build_remote_auth_provider
 from mcp_trendpulse.config import (
@@ -260,3 +265,159 @@ def test_clerk_mode_rejects_wrong_audience_and_missing_scope(monkeypatch):
 
     assert audience_response.status_code == 401
     assert scope_response.status_code == 401
+
+
+def _signed_token(key_pair, subject, *, expires_in_seconds=3600):
+    return key_pair.create_token(
+        subject=subject, issuer=ISSUER, audience=AUDIENCE, scopes=["openid"],
+        expires_in_seconds=expires_in_seconds, additional_claims={"client_id": AUDIENCE},
+    )
+
+
+def _rpc(client, method, params, *, token=None, extra_headers=()):
+    headers = [
+        ("accept", "application/json, text/event-stream"),
+        ("mcp-protocol-version", LATEST_PROTOCOL_VERSION),
+    ]
+    if token is not None:
+        headers.append(("authorization", f"Bearer {token}"))
+    headers.extend(extra_headers)
+    return client.post(
+        "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, headers=headers,
+    )
+
+
+def _call_context(client, token, *, extra_headers=()):
+    return _rpc(
+        client, "tools/call",
+        {"name": "find_seo_opportunities", "arguments": {"seed_keyword": "seo", "project_id": "project_same"}},
+        token=token, extra_headers=extra_headers,
+    )
+
+
+def _assert_private_success(response, expected, other):
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert "mcp-session-id" not in response.headers
+    payload = decode_initialize_response(response)
+    assert not payload.get("error")
+    assert not payload["result"].get("isError")
+    serialized = json.dumps(payload)
+    assert expected in serialized
+    assert other not in serialized
+
+
+def test_app_construction_passes_explicit_auth_without_mutating_shared_server(monkeypatch):
+    key_pair = RSAKeyPair.generate()
+    provider = static_remote_auth(key_pair)
+    original_auth = hosted.hosted_mcp.auth
+    actual_factory = asgi_module.create_streamable_http_app
+    seen = []
+
+    def spy(**kwargs):
+        assert hosted.hosted_mcp.auth is original_auth
+        seen.append(kwargs["auth"])
+        return actual_factory(**kwargs)
+
+    monkeypatch.setattr(asgi_module, "create_streamable_http_app", spy)
+    monkeypatch.setattr(
+        asgi_module, "build_remote_auth_provider", lambda settings: provider if settings.mode == "clerk" else None,
+    )
+    protected = create_app(remote_http_settings(), clerk_settings())
+    unprotected = create_app(remote_http_settings(), RemoteAuthSettings(mode="disabled"))
+    assert seen == [provider, None]
+    assert protected.inner_app.state.fastmcp_auth is provider
+    assert unprotected.inner_app.state.fastmcp_auth is None
+    assert hosted.hosted_mcp.auth is original_auth
+
+
+def test_authenticated_stateless_reconnect_and_context_isolation(monkeypatch):
+    key_pair = RSAKeyPair.generate()
+    provider = static_remote_auth(key_pair)
+    monkeypatch.setattr(asgi_module, "build_remote_auth_provider", lambda _: provider)
+    alice = _signed_token(key_pair, "synthetic-alice")
+    bob = _signed_token(key_pair, "synthetic-bob")
+    refreshed = _signed_token(key_pair, "synthetic-alice", expires_in_seconds=7200)
+    expired = _signed_token(key_pair, "synthetic-alice", expires_in_seconds=-3600)
+    identities = {
+        f"Bearer {alice}": "SYNTHETIC_ALICE_CONTEXT",
+        f"Bearer {refreshed}": "SYNTHETIC_ALICE_CONTEXT",
+        f"Bearer {bob}": "SYNTHETIC_BOB_CONTEXT",
+    }
+    trends = SimpleNamespace(provider_id="offline", get_related_queries=AsyncMock(return_value={}))
+    monkeypatch.setattr(hosted, "get_provider_set", lambda: SimpleNamespace(trends=trends))
+    calls = []
+    calls_lock = Lock()
+    simultaneous = Barrier(2)
+
+    def fake_context(*, url, authorization, project_id, keywords, days):
+        assert project_id == "project_same"
+        assert authorization in identities
+        with calls_lock:
+            calls.append(authorization)
+        if authorization in (f"Bearer {alice}", f"Bearer {bob}"):
+            simultaneous.wait(timeout=10)
+        return {
+            "project": {"id": project_id, "name": identities[authorization], "origin": "https://example.test"},
+            "gsc": {"available": False, "metrics": []},
+        }
+
+    monkeypatch.setattr(digestseo, "_post_context_sync", fake_context)
+    app = create_app(remote_http_settings(), clerk_settings())
+    with TestClient(app, base_url=PUBLIC_BASE_URL) as client:
+        init = client.post(
+            "/mcp", json=initialize_payload(),
+            headers={"accept": "application/json, text/event-stream", "authorization": f"Bearer {alice}"},
+        )
+        assert init.status_code == 200
+        assert init.headers["cache-control"] == "no-store"
+        assert "mcp-session-id" not in init.headers
+        # Both signed users intentionally share the same JSON-RPC ID and project ID.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            one = pool.submit(_call_context, client, alice)
+            two = pool.submit(_call_context, client, bob)
+            alice_response = one.result(timeout=20)
+            bob_response = two.result(timeout=20)
+        _assert_private_success(alice_response, identities[f"Bearer {alice}"], identities[f"Bearer {bob}"])
+        _assert_private_success(bob_response, identities[f"Bearer {bob}"], identities[f"Bearer {alice}"])
+        for bad in (None, expired, "invalid"):
+            response = _call_context(client, bad)
+            assert response.status_code == 401
+            assert response.headers["cache-control"] == "no-store"
+        duplicate = _call_context(client, alice, extra_headers=[("authorization", f"Bearer {bob}")])
+        assert duplicate.status_code == 400
+        assert duplicate.headers["cache-control"] == "no-store"
+        assert alice not in duplicate.text and bob not in duplicate.text
+        _assert_private_success(
+            _call_context(client, refreshed), identities[f"Bearer {alice}"], identities[f"Bearer {bob}"],
+        )
+
+    # A new ASGI lifespan/session manager must not recover identity from any
+    # previous initialize or connection; a valid fresh request is sufficient.
+    restarted = create_app(remote_http_settings(), clerk_settings())
+    with TestClient(restarted, base_url=PUBLIC_BASE_URL) as client:
+        assert _call_context(client, None).status_code == 401
+        _assert_private_success(
+            _call_context(client, refreshed), identities[f"Bearer {alice}"], identities[f"Bearer {bob}"],
+        )
+    assert sorted(calls) == sorted([f"Bearer {alice}", f"Bearer {bob}", f"Bearer {refreshed}", f"Bearer {refreshed}"])
+
+
+def test_disabled_auth_cannot_forward_raw_bearer_to_private_context(monkeypatch):
+    trends = SimpleNamespace(provider_id="offline", get_related_queries=AsyncMock(return_value={}))
+    monkeypatch.setattr(hosted, "get_provider_set", lambda: SimpleNamespace(trends=trends))
+    calls = []
+
+    def forbidden(**kwargs):
+        calls.append(True)
+        raise AssertionError("An unverified bearer must never reach DigestSEO")
+
+    monkeypatch.setattr(digestseo, "_post_context_sync", forbidden)
+    app = create_app(remote_http_settings(), RemoteAuthSettings(mode="disabled"))
+    with TestClient(app, base_url=PUBLIC_BASE_URL) as client:
+        response = _call_context(client, "synthetic-unverified")
+    assert response.status_code == 200
+    payload = decode_initialize_response(response)
+    assert payload.get("error") or payload["result"].get("isError")
+    assert not calls
+    assert "synthetic-unverified" not in json.dumps(payload)

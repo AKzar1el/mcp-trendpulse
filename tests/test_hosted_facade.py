@@ -1394,3 +1394,27 @@ async def test_find_seo_opportunities_keeps_trends_when_optional_context_is_thro
     assert any("remain trend-only" in limitation for limitation in result.limitations)
     if status == 429:
         assert "rate-limit" in result.project_context.message.lower()
+
+
+@pytest.mark.parametrize("project", [{"id": "other_project"}, {}, None])
+async def test_find_seo_opportunities_rejects_unexpected_project_before_projection(fake_providers, monkeypatch, project):
+    async def wrong_context(**kwargs):
+        return {"project": project, "gsc": {"available": True, "message": "SYNTHETIC_OTHER_PROJECT"}}
+
+    monkeypatch.setattr(hosted, "fetch_digestseo_project_context", wrong_context)
+    with use_provider_set(fake_providers), pytest.raises(DigestSeoContextError) as caught:
+        await hosted.find_seo_opportunities(seed_keyword="seo", project_id="project_123")
+    assert caught.value.code == "digestseo_project_mismatch"
+    assert "SYNTHETIC_OTHER_PROJECT" not in str(caught.value)
+
+
+async def test_find_seo_opportunities_never_treats_project_identity_failure_as_transient(fake_providers, monkeypatch):
+    async def mismatch(**kwargs):
+        raise DigestSeoContextError(
+            "Unexpected project", code="digestseo_project_mismatch", status=502,
+        )
+
+    monkeypatch.setattr(hosted, "fetch_digestseo_project_context", mismatch)
+    with use_provider_set(fake_providers), pytest.raises(DigestSeoContextError) as caught:
+        await hosted.find_seo_opportunities(seed_keyword="seo", project_id="project_123")
+    assert caught.value.code == "digestseo_project_mismatch"

@@ -116,6 +116,8 @@ Investigate immediately when:
 
 ### Authentication
 
+See [authenticated stateless HTTP recovery and isolation](intelligence-authenticated-http-recovery.md). Every private-context request requires its own verified bearer; reconnect or refresh credentials after rejection, never replay a previous user's token. MCP responses use `Cache-Control: no-store`; do not override it at a reverse proxy.
+
 Investigate a sustained increase in 401 responses separately from provider failures. Common causes:
 
 - Clerk issuer/JWKS configuration drift;

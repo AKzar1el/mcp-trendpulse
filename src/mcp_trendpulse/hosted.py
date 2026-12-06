@@ -19,7 +19,7 @@ from fastmcp.server.middleware.timing import TimingMiddleware
 from pydantic import BaseModel, Field, ValidationError
 
 from mcp_trendpulse.config import load_environment
-from mcp_trendpulse.digestseo import DigestSeoContextError, fetch_digestseo_project_context
+from mcp_trendpulse.digestseo import DigestSeoContextError, fetch_digestseo_project_context, require_project_identity
 from mcp_trendpulse.errors import ProviderError, ProviderRateLimitError
 from mcp_trendpulse.middleware import ProviderErrorMiddleware
 from mcp_trendpulse.news import BrowserManager
@@ -999,7 +999,9 @@ async def find_seo_opportunities(
             # Optional context must not discard validated Trends results on a
             # temporary upstream failure or rate limit. Auth and project-access
             # errors remain fatal; do not retry a rate-limited upstream here.
-            if exc.status not in (408, 429) and (exc.status is None or exc.status < 500):
+            if exc.code == "digestseo_project_mismatch" or (
+                exc.status not in (408, 429) and (exc.status is None or exc.status < 500)
+            ):
                 raise
             rate_limited = exc.status == 429
             project_context = SeoProjectContext(
@@ -1012,6 +1014,7 @@ async def find_seo_opportunities(
                 message="DigestSEO Search Console context is temporarily unavailable or rate-limited; retry later.",
             )
         else:
+            require_project_identity(context_payload, project_id)
             project_context, search_console_by_keyword = _search_console_context(context_payload)
             for candidate in candidates:
                 candidate.search_console = search_console_by_keyword.get(candidate.keyword)
