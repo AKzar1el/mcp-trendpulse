@@ -61,6 +61,53 @@ async def test_rss_headlines_limit_after_validity_filter(monkeypatch):
     assert [item["title"] for item in result] == ["A"]
 
 
+async def test_rss_headlines_skip_dates_outside_representable_utc(monkeypatch):
+    base = "https://news.google.com/rss/articles/"
+    rows = [
+        {"title": "Too early", "url": base + "early", "published date": "0001-01-01T00:00:00+01:00"},
+        {"title": "Too late", "url": base + "late", "published date": "9999-12-31T23:59:59-01:00"},
+        {"title": "Valid", "url": GOOGLE_LINK, "published date": "2026-10-25T02:30:00+01:00"},
+    ]
+    monkeypatch.setattr(news, "_new_google_news", lambda period, max_results: object())
+    monkeypatch.setattr(news, "_call_google_news_async", AsyncMock(return_value=rows))
+
+    result = await news.get_rss_headlines_by_keyword("AI", period=1, max_results=1, now=NOW)
+    assert [row["title"] for row in result] == ["Valid"]
+    assert result[0]["publish_date"] == "2026-10-25T01:30:00+00:00"
+
+
+async def test_rss_headlines_reject_unrepresentable_reference_time_before_provider_call(monkeypatch):
+    operation = AsyncMock()
+    monkeypatch.setattr(news, "_call_google_news_async", operation)
+    with pytest.raises(ValueError, match="reference time"):
+        await news.get_rss_headlines_by_keyword(
+            "AI", now=datetime.fromisoformat("9999-12-31T23:59:59-01:00"),
+        )
+    operation.assert_not_awaited()
+
+
+async def test_rss_headlines_default_reference_time_is_after_provider_fetch(monkeypatch):
+    fetched = False
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert fetched, "Reference time must be measured after the feed is retrieved"
+            return NOW
+
+    async def fetch(*args, **kwargs):
+        nonlocal fetched
+        fetched = True
+        return [{"title": "Valid", "url": GOOGLE_LINK, "published date": "2026-10-25T02:39:59Z"}]
+
+    monkeypatch.setattr(news, "datetime", Clock)
+    monkeypatch.setattr(news, "_new_google_news", lambda period, max_results: object())
+    monkeypatch.setattr(news, "_call_google_news_async", fetch)
+
+    result = await news.get_rss_headlines_by_keyword("AI", period=1, max_results=1)
+    assert [row["title"] for row in result] == ["Valid"]
+
+
 async def test_rss_headlines_skip_noncanonical_provider_urls_and_preserve_good_rows(monkeypatch):
     explicit_443 = "https://news.google.com:443/rss/articles/explicit"
     rows = [

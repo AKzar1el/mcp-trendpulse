@@ -1214,6 +1214,8 @@ async def process_gnews_articles(
         return []
 
     reference_now = _parse_news_publish_date(now) if now is not None else datetime.now(timezone.utc)
+    if reference_now is None:
+        raise ValueError("News reference time cannot be represented in UTC.")
     cutoff = reference_now - timedelta(days=period) if period is not None else None
     semaphore = asyncio.Semaphore(max(1, max_concurrency))
     progress_lock = asyncio.Lock()
@@ -1318,9 +1320,13 @@ async def _rss_headlines_from_feed(
     now: Optional[datetime] = None,
 ) -> list[dict[str, object]]:
     """Convert a Google News RSS feed to dated, explicitly limited metadata."""
+    reference_now = _parse_news_publish_date(now) if now is not None else None
+    if now is not None and reference_now is None:
+        raise ValueError("News reference time cannot be represented in UTC.")
     client = _new_google_news(period, max_results)
     items = await _call_google_news_async(client, method, *((query,) if query is not None else ()))
-    reference_now = _parse_news_publish_date(now) if now is not None else datetime.now(timezone.utc)
+    if reference_now is None:
+        reference_now = datetime.now(timezone.utc)
     cutoff = reference_now - timedelta(days=period)
     result: list[dict[str, object]] = []
     seen: set[str] = set()
@@ -1891,7 +1897,11 @@ def _parse_news_publish_date(value: object) -> Optional[datetime]:
 
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+    try:
+        return parsed.astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        # A valid local datetime can still fall outside the representable UTC range.
+        return None
 
 
 def _comparison_keywords(keyword: str | list[str]) -> list[str]:
