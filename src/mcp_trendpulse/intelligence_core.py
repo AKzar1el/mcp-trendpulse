@@ -31,6 +31,7 @@ MAX_RESPONSE_BYTES = 256 * 1024
 MAX_RESULT_CHARS = 24000
 DEFAULT_TIMEOUT = 12
 MAX_LIMIT = 20
+TRANSIENT_FAILURE_CACHE_TTL = 45
 
 
 class IntelligenceError(ValueError):
@@ -442,7 +443,7 @@ def _collect_under_lock(
         failure = {"source": plan.source, "status": "unavailable",
                    "reason": type(exc).__name__, "retry_automatically": False,
                    "cache_hit": False}
-        store.save(identity, failure, 45)
+        store.save(identity, failure, TRANSIENT_FAILURE_CACHE_TTL)
         return failure
     from mcp_trendpulse.intelligence_evidence import (
         UnexpectedSourceShape, evidence_projection,
