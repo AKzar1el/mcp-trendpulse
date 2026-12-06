@@ -8,8 +8,10 @@ from collections.abc import Iterator
 
 
 # Match complete namespace components, including child loggers created later.
+# The SDK shared session also calls module-level logging.warning/debug/error,
+# so root records must be treated conservatively in these dedicated processes.
 _PRIVATE_NAMESPACES = (
-    "fastmcp", "mcp", "httpx", "httpcore", "urllib3", "requests",
+    "root", "fastmcp", "mcp", "httpx", "httpcore", "urllib3", "requests",
     "gnews", "trendspy", "cloudscraper", "googlenewsdecoder", "newspaper",
     "uvicorn", "starlette", "anyio", "asyncio", "sse_starlette", "httpx_sse",
     "authlib", "jwt", "google.auth", "google.api_core", "google.cloud", "websockets",

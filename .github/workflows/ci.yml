@@ -146,3 +146,6 @@ jobs:
           tests/test_shared_state.py
           tests/test_shared_rate_failure.py
           tests/test_durable_operation_guard.py
+          tests/test_operational_log_privacy.py
+          tests/test_transport_log_privacy.py
+          tests/test_remote_asgi.py

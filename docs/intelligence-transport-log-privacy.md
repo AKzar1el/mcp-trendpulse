@@ -16,6 +16,11 @@ and traceback inclusion disabled:
   logs rejected Host, Origin and Content-Type values.
 - [MCP Streamable HTTP](https://github.com/modelcontextprotocol/python-sdk/blob/v1.30.0/src/mcp/server/streamable_http.py)
   logs session IDs, message metadata and exceptions.
+- [MCP low-level server](https://github.com/modelcontextprotocol/python-sdk/blob/v1.30.0/src/mcp/server/lowlevel/server.py)
+  can log full message representations at DEBUG. Its [shared session](https://github.com/modelcontextprotocol/python-sdk/blob/v1.30.0/src/mcp/shared/session.py)
+  also uses the root logger for validation failures and invalid message representations.
+- [FastMCP JWT verifier](https://github.com/PrefectHQ/fastmcp/blob/v3.4.11/fastmcp_slim/fastmcp/server/auth/providers/jwt.py)
+  can emit detailed JWKS and token validation exceptions.
 - [HTTPX client](https://github.com/encode/httpx/blob/0.28.1/httpx/_client.py)
   logs outbound request URLs, which may contain private research queries.
 - [Uvicorn HTTP protocol](https://github.com/Kludex/uvicorn/blob/0.42.0/uvicorn/protocols/http/h11_impl.py)
@@ -35,10 +40,10 @@ python -m mcp_trendpulse.remote --host 0.0.0.0 --port 8000
 The standalone remote command defaults to loopback; the container
 explicitly retains its existing interface, port and one-worker setting.
 Raw Uvicorn access logging and colored message overrides are disabled.
-A record from a selected dependency namespace retains its level and
+A root-logger record or record from a selected dependency namespace retains its level and
 normal source metadata, but the original message, formatting arguments,
 exception and stack information are replaced before handler formatting.
-This deliberately sacrifices verbose third-party diagnostics to avoid
+This deliberately sacrifices verbose third-party and unnamed root diagnostics to avoid
 guessing which fragments are safe. Existing TrendPulse operational
 events and aggregate counters remain available; the ASGI request event
 maps unrecognized HTTP methods to OTHER. No request/response semantics,
@@ -63,7 +68,8 @@ a complete deployed-privacy guarantee. Intentionally client-visible MCP
 responses and notifications are not transformed.
 
 Regression fixtures use synthetic sentinels, offline HTTPX mock transport,
-the locked SDK middleware, rejected headers and launcher configuration.
+the locked SDK middleware, rejected headers, root logger and actual Uvicorn
+logging configuration in an isolated subprocess.
 No real credentials, provider requests, production changes, new
 dependencies or paid services are required. Full locked-matrix and
 container smoke verification must be established before marking the

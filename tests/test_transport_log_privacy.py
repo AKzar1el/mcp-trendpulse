@@ -1,6 +1,7 @@
 """Offline privacy regressions for dependency diagnostics and launchers."""
 
 import logging
+import subprocess
 import sys
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -163,3 +164,28 @@ async def test_mcp_sdk_rejected_headers_remain_private(header, value, status):
         response = await middleware.validate_request(request, is_post=True)
     assert response.status_code == status
     assert_private(records)
+
+
+def test_module_level_root_logging_is_private():
+    with capture("root") as records, transport_log_privacy():
+        logging.warning("Failed to validate request: %s", SECRET)
+    assert_private(records)
+    assert records[0].levelno == logging.WARNING
+
+
+def test_uvicorn_actual_configuration_disables_access_and_colored_message():
+    script = """
+import logging
+import uvicorn
+from mcp_trendpulse._transport_log_privacy import transport_log_privacy
+with transport_log_privacy():
+    uvicorn.Config("unused:app", access_log=False, use_colors=False)
+    assert not logging.getLogger("uvicorn.access").hasHandlers()
+    logging.getLogger("uvicorn.error").error(
+        "PRIVATE_TRANSPORT_FIXTURE_SENTINEL", extra={"color_message": "PRIVATE_TRANSPORT_FIXTURE_SENTINEL"}
+    )
+"""
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert SECRET not in result.stdout + result.stderr
+    assert "Dependency diagnostic details withheld (uvicorn)" in result.stderr
