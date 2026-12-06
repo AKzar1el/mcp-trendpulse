@@ -1,2 +1,3 @@
 prune src/mcp_trendpulse/mjau_v3
+prune tools/mcp-conformance
 recursive-exclude tests test_mjau_v3*.py

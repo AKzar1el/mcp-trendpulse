@@ -1,0 +1,1 @@
+{"name":"trendpulse-official-probes","version":"1.0.0","private":true,"dependencies":{"@modelcontextprotocol/conformance":"0.1.16","@modelcontextprotocol/inspector":"2.18.0","node-win-x64":"22.23.4"}}
