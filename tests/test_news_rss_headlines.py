@@ -66,6 +66,7 @@ async def test_rss_headlines_skip_noncanonical_provider_urls_and_preserve_good_r
     rows = [
         {"title": "Malformed IPv6", "url": "https://[broken/rr", "published date": "Sun, 25 Oct 2026 01:30:00 GMT"},
         {"title": "Malformed port", "url": "https://news.google.com:abc/rss/articles/bad", "published date": "Sun, 25 Oct 2026 01:30:00 GMT"},
+        {"title": "Empty port", "url": "https://news.google.com:/rss/articles/bad", "published date": "Sun, 25 Oct 2026 01:30:00 GMT"},
         {"title": "Out-of-range port", "url": "https://news.google.com:99999/rss/articles/bad", "published date": "Sun, 25 Oct 2026 01:30:00 GMT"},
         {"title": "Unexpected port", "url": "https://news.google.com:8080/rss/articles/bad", "published date": "Sun, 25 Oct 2026 01:30:00 GMT"},
         {"title": "Off-origin", "url": "https://example.invalid/rss/articles/bad", "published date": "Sun, 25 Oct 2026 01:30:00 GMT"},
