@@ -72,6 +72,7 @@ _scraper_local = threading.local()
 _trends_local = threading.local()
 
 _INVALID_TREND_VOLUME = -1
+_MAX_TREND_VOLUME_LABEL_LENGTH = 128
 _TREND_VOLUME_PATTERN = re.compile(
     r"^(?P<number>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?P<suffix>[KMB])?\+?$",
     re.IGNORECASE,
@@ -442,7 +443,13 @@ def parse_trending_volume(volume: object) -> int:
     if volume is None:
         return _INVALID_TREND_VOLUME
 
-    volume_match = _TREND_VOLUME_PATTERN.fullmatch(str(volume).strip())
+    try:
+        label = str(volume).strip()
+    except ValueError:
+        return _INVALID_TREND_VOLUME
+    if len(label) > _MAX_TREND_VOLUME_LABEL_LENGTH:
+        return _INVALID_TREND_VOLUME
+    volume_match = _TREND_VOLUME_PATTERN.fullmatch(label)
     if not volume_match:
         return _INVALID_TREND_VOLUME
 
@@ -454,10 +461,10 @@ def parse_trending_volume(volume: object) -> int:
     multiplier = {"K": 1_000, "M": 1_000_000, "B": 1_000_000_000}.get(
         (volume_match.group("suffix") or "").upper(), 1
     )
-    normalized_value = numeric_value * multiplier
-    if not normalized_value.is_finite() or normalized_value != normalized_value.to_integral_value():
-        return _INVALID_TREND_VOLUME
-    return int(normalized_value)
+    # Integer arithmetic avoids Decimal context rounding hiding fractional traffic.
+    numerator, denominator = numeric_value.as_integer_ratio()
+    normalized_value, remainder = divmod(numerator * multiplier, denominator)
+    return normalized_value if remainder == 0 else _INVALID_TREND_VOLUME
 
 
 def get_scraper():
