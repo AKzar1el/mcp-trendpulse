@@ -119,22 +119,24 @@ def prune_expired_request_cache(path, *, apply=False, limit=DEFAULT_BATCH):
             # connection context manager for atomic commit/rollback.
             with conn:
                 conn.execute("BEGIN IMMEDIATE" if apply else "BEGIN")
-                _check_database(conn)
-                cutoff = time.time()
-                if not math.isfinite(cutoff) or not 0 < cutoff <= MAX_VALID_EPOCH:
-                    raise IntelligenceError("Invalid system expiry clock")
-                candidates = _select_expired(conn, cutoff, limit)
-                selected = candidates[:limit]
-                deleted = 0
-                if apply and selected:
-                    if conn.execute("PRAGMA secure_delete=ON").fetchone()[0] != 1:
-                        raise IntelligenceError("Unable to enable SQLite secure deletion")
-                    deleted = _delete_batch(conn, selected, cutoff)
-                if time.monotonic() >= deadline:
-                    raise IntelligenceError("Request-cache maintenance work deadline reached")
-                # Do not let an expired progress handler interrupt rollback.
-                # Successful mutation is reported only after context commit.
-                conn.set_progress_handler(None, 0)
+                try:
+                    _check_database(conn)
+                    cutoff = time.time()
+                    if not math.isfinite(cutoff) or not 0 < cutoff <= MAX_VALID_EPOCH:
+                        raise IntelligenceError("Invalid system expiry clock")
+                    candidates = _select_expired(conn, cutoff, limit)
+                    selected = candidates[:limit]
+                    deleted = 0
+                    if apply and selected:
+                        if conn.execute("PRAGMA secure_delete=ON").fetchone()[0] != 1:
+                            raise IntelligenceError("Unable to enable SQLite secure deletion")
+                        deleted = _delete_batch(conn, selected, cutoff)
+                    if time.monotonic() >= deadline:
+                        raise IntelligenceError("Request-cache maintenance work deadline reached")
+                finally:
+                    # Remove the deadline handler before commit or rollback,
+                    # including error paths and expired-deadline exceptions.
+                    conn.set_progress_handler(None, 0)
     except sqlite3.Error:
         raise IntelligenceError("Request-cache maintenance unavailable or interrupted; no successful batch reported") from None
     return {

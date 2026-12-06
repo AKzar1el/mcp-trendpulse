@@ -374,7 +374,14 @@ def _collect_under_lock(
                 "reason": "provider_cooldown", "retry_automatically": False,
                 "cache_hit": False}
     try:
-        store.reserve(plan.source, plan.budget_per_day)
+        store.reserve(plan.source, plan.budget_per_day, guard_cooldown=True)
+    except SourceCoolingDown:
+        # A concurrent request may have installed a cooldown after the
+        # optimistic read. The reservation transaction must respect it.
+        source_health.record_catalog(plan.source, "cooldown_blocked")
+        return {"source": plan.source, "status": "unavailable",
+                "reason": "provider_cooldown", "retry_automatically": False,
+                "cache_hit": False}
     except DailyBudgetExceeded:
         source_health.record_catalog(plan.source, "budget_blocked")
         raise

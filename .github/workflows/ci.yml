@@ -115,3 +115,31 @@ jobs:
           uv pip install --python "$SMOKE_VENV/bin/python" dist/*.whl
           "$SMOKE_VENV/bin/python" -c "import mcp_trendpulse"
           "$SMOKE_VENV/bin/python" scripts/audit_release_dependencies.py --mode wheel-smoke
+
+  windows-recovery:
+    name: Windows operational recovery (Python 3.13)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+          version: "0.12.5"
+      - name: Install Python
+        run: uv python install 3.13
+      - name: Sync locked environment
+        run: uv sync --locked --dev
+      - name: Audit locked installed dependency manifest
+        run: uv run --locked python scripts/audit_release_dependencies.py --mode locked-dev
+      - name: Run offline Windows recovery tests
+        run: >-
+          uv run --locked pytest -rs
+          tests/test_safe_export.py
+          tests/test_article_json_export.py
+          tests/test_intelligence_cache_maintenance.py
+          tests/test_operational_recovery.py
