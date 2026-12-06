@@ -145,3 +145,4 @@ jobs:
           tests/test_operational_recovery.py
           tests/test_shared_state.py
           tests/test_shared_rate_failure.py
+          tests/test_durable_operation_guard.py

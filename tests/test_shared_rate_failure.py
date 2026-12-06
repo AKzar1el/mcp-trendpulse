@@ -50,6 +50,8 @@ def test_legacy_state_adoption_preserves_exact_pacing_and_existing_key(tmp_path)
     assert pacing(tmp_path) == [(1, 1200.0, 1600.0)]
     assert (tmp_path / "key.bin").read_bytes() == key
     assert (tmp_path / ".state-created-v1").is_file()
+    assert (tmp_path / ".operation-guard-v1").is_file()
+    assert state.pending_operation() is None
     with pytest.raises(SharedCooldownError):
         state.reserve(delay_seconds=0)
 
@@ -206,19 +208,21 @@ def test_failed_cooldown_commit_is_reconciled_before_local_admission(tmp_path, m
     now = [1000.0]
     state = SharedTrendsState(tmp_path, clock=lambda: now[0])
     pacer = make_pacer(state, now)
-    original = state.extend_cooldown
-    monkeypatch.setattr(state, "extend_cooldown", Mock(side_effect=sqlite3.OperationalError(SENTINEL)))
+    original = state.finish_operation
+    monkeypatch.setattr(state, "finish_operation", Mock(side_effect=sqlite3.OperationalError(SENTINEL)))
     transport = Mock(return_value=SimpleNamespace(status_code=429, headers={"Retry-After": "75"}))
     assert pacer.send(transport).status_code == 429
-    assert pacer._pending_shared_cooldown == 75
+    assert pacer._pending_completion.cooldown == 75
+    assert state.pending_operation() is not None
     now[0] += 76
     with pytest.raises(SharedStateUnavailableError):
         pacer.send(transport)
     assert transport.call_count == 1
-    monkeypatch.setattr(state, "extend_cooldown", original)
+    monkeypatch.setattr(state, "finish_operation", original)
     with pytest.raises(TrendsCooldownError):
         pacer.send(transport)
-    assert pacer._pending_shared_cooldown == 0
+    assert pacer._pending_completion is None
+    assert state.pending_operation() is None
     assert pacing(tmp_path)[0][2] == now[0] + 75
     peer = SharedTrendsState(tmp_path, clock=lambda: now[0])
     with pytest.raises(SharedCooldownError):
@@ -232,7 +236,7 @@ def test_failed_cooldown_commit_is_reconciled_before_local_admission(tmp_path, m
 def test_unpersisted_cooldown_cannot_be_bypassed_by_none_provider(tmp_path, monkeypatch):
     now = [1000.0]
     state = SharedTrendsState(tmp_path, clock=lambda: now[0])
-    monkeypatch.setattr(state, "extend_cooldown", Mock(side_effect=OSError(SENTINEL)))
+    monkeypatch.setattr(state, "finish_operation", Mock(side_effect=OSError(SENTINEL)))
     selected = [state]
     pacer = TrendsRequestPacer(
         delay_provider=lambda: 0, clock=lambda: now[0], jitter=lambda: 0,

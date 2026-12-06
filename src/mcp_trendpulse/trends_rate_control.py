@@ -9,13 +9,15 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, TimeoutError as FutureTimeoutError
+from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from math import isfinite
 from random import random
 import sqlite3
-from threading import Lock
+from threading import Lock, local
 from time import monotonic, sleep
 from typing import Any
 
@@ -36,6 +38,16 @@ from mcp_trendpulse.shared_state import (
 
 class TrendsCooldownError(RuntimeError):
     """Signal local upstream cooldown without sending another Google request."""
+
+
+@dataclass
+class _ActiveOperation:
+    state: SharedTrendsState | None
+    owner: str | None
+    started: bool = False
+    cooldown: float = 0.0
+    transport_only: bool = False
+    transport_status_known: bool = False
 
 
 class TrendsRequestPacer:
@@ -60,9 +72,22 @@ class TrendsRequestPacer:
         self._cooldown_until = 0.0
         self._consecutive_limits = 0
         self._pending_shared_cooldown = 0.0
+        self._operation_local = local()
+        self._pending_completion: _ActiveOperation | None = None
 
     def _state_for_admission_locked(self) -> SharedTrendsState | None:
         state = self._shared_provider()
+        if self._pending_completion is not None:
+            pending = self._pending_completion
+            if state is None or state is not pending.state or pending.owner is None:
+                raise SharedStateUnavailableError()
+            # This process has a known completed outcome and its exact token.
+            # Retry only local atomic finalization, never the upstream request.
+            state.finish_operation(pending.owner, cooldown_seconds=pending.cooldown)
+            if pending.cooldown:
+                self._cooldown_until = max(self._cooldown_until, self._clock() + pending.cooldown)
+            self._pending_completion = None
+            provider_metrics.count("trends_shared_cooldown_reconciled")
         if self._pending_shared_cooldown:
             if state is None:
                 # A failed durable write is not cured by disabling coordination.
@@ -76,6 +101,51 @@ class TrendsRequestPacer:
             self._pending_shared_cooldown = 0.0
             provider_metrics.count("trends_shared_cooldown_reconciled")
         return state
+
+    @contextmanager
+    def operation(self, *, transport_only: bool = False):
+        """Keep durable ownership through logical decoding, not just HTTP return."""
+        if getattr(self._operation_local, "active", None) is not None:
+            raise SharedStateUnavailableError()
+        with self._lock:
+            if self._clock() < self._cooldown_until:
+                provider_metrics.count("trends_cooldown_block")
+                raise TrendsCooldownError("Google Trends rate limit cooldown is active")
+            try:
+                state = self._state_for_admission_locked()
+                owner = state.begin_operation() if state is not None else None
+            except SharedCooldownError:
+                provider_metrics.count("trends_cooldown_block")
+                raise TrendsCooldownError("Google Trends shared rate limit cooldown") from None
+            except (SharedStateUnavailableError, OSError, ValueError, sqlite3.DatabaseError):
+                provider_metrics.count("trends_shared_state_reject")
+                raise SharedStateUnavailableError() from None
+            active = _ActiveOperation(state, owner, transport_only=transport_only)
+            self._operation_local.active = active
+        completed = False
+        try:
+            yield
+            completed = True
+        finally:
+            try:
+                if active.state is not None and active.owner is not None:
+                    known = (active.cooldown > 0 or not active.started
+                             or (completed and (not transport_only or active.transport_status_known)))
+                    with self._lock:
+                        if known:
+                            try:
+                                active.state.finish_operation(active.owner, cooldown_seconds=active.cooldown)
+                            except (SharedStateUnavailableError, OSError, ValueError, sqlite3.DatabaseError):
+                                self._pending_completion = active
+                                provider_metrics.count("trends_shared_operation_finalize_failed")
+                                if active.cooldown:
+                                    provider_metrics.count("trends_shared_cooldown_persist_failed")
+                        else:
+                            # No trustworthy outcome: the durable marker stays
+                            # until explicit offline operator reconciliation.
+                            provider_metrics.count("trends_shared_operation_uncertain")
+            finally:
+                self._operation_local.active = None
 
     def _minimum_delay(self) -> float:
         delay = float(self._delay_provider())
@@ -112,6 +182,12 @@ class TrendsRequestPacer:
         cooldown = max(exponential + self._jitter(), hinted)
         self._cooldown_until = max(self._cooldown_until, self._clock() + cooldown)
         provider_metrics.count("trends_cooldown_open")
+        active = getattr(self._operation_local, "active", None)
+        if active is not None and active.state is not None:
+            # Commit the known cooldown together with marker retirement, even
+            # when the rate limit is discovered during logical decoding.
+            active.cooldown = max(active.cooldown, cooldown)
+            return
         try:
             state = self._shared_provider()
             if state is not None:
@@ -152,6 +228,16 @@ class TrendsRequestPacer:
 
     def send(self, send_request: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """Pace all TrendSpy session HTTP requests, including its batch POST path."""
+        active = getattr(self._operation_local, "active", None)
+        if active is None:
+            # Standalone internal transport callers get a transport-scope
+            # marker; the production proxy holds the wider logical marker.
+            with self.operation(transport_only=True):
+                return self._send(send_request, *args, **kwargs)
+        return self._send(send_request, *args, **kwargs)
+
+    def _send(self, send_request: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        active = self._operation_local.active
         with self._lock:
             if self._clock() < self._cooldown_until:
                 provider_metrics.count("trends_cooldown_block")
@@ -160,9 +246,8 @@ class TrendsRequestPacer:
             if wait > 0:
                 self._sleep(wait)
             try:
-                state = self._state_for_admission_locked()
-                if state is not None:
-                    state.reserve(delay_seconds=self._minimum_delay())
+                if active.state is not None:
+                    active.state.reserve(delay_seconds=self._minimum_delay(), owner=active.owner)
             except (SharedCooldownError, SharedQueueFullError) as exc:
                 provider_metrics.count("trends_shared_queue_reject")
                 raise TrendsCooldownError("Google Trends shared rate limit queue unavailable") from exc
@@ -175,6 +260,7 @@ class TrendsRequestPacer:
                 kwargs["timeout"] = 20.0
             started = self._clock()
             provider_metrics.count("trends_http_request")
+            active.started = True
             try:
                 response = send_request(*args, **kwargs)
             except Exception:
@@ -186,7 +272,8 @@ class TrendsRequestPacer:
                 self._next_request_at = self._clock() + self._minimum_delay()
 
             status = getattr(response, "status_code", None)
-            if type(status) is not int or not 100 <= status <= 599:
+            active.transport_status_known = type(status) is int and 100 <= status <= 599
+            if not active.transport_status_known:
                 outcome = "unknown_http_status"
             elif status == 429:
                 outcome = "rate_limited"

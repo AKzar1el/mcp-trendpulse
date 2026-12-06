@@ -1,5 +1,7 @@
 # V8.04h — Shared rate-control failure handling
 
+Historical checkpoint: the later [V8.04i durable operation guard](intelligence-durable-operation-guard.md) supersedes the three-table schema and the process-local-only boundary for uncommitted logical operations described here.
+
 Optional same-host coordination is deliberately stricter when configured.
 An absent/blank TRENDPULSE_SHARED_STATE_DIR still means process-local mode.
 A configured directory that cannot be opened, validated or reserved is an

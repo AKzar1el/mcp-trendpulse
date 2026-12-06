@@ -61,6 +61,7 @@ from mcp_trendpulse.google_news_safe_decode import decode_google_news_url_pinned
 from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
 from mcp_trendpulse.shared_state import SharedStateUnavailableError, shared_coordination_required
 from mcp_trendpulse.trends_rate_control import (
+    TrendsCooldownError,
     install_trends_session_pacing,
     trends_interest_cache,
     trends_request_pacer,
@@ -339,9 +340,7 @@ class _ThreadLocalTrendsProxy:
                 # client no longer exposes the supported session seam.
                 raise ProviderCoordinationUnavailableError("google_trends", name)
 
-            def invoke():
-                if coordinated:
-                    trends_request_pacer.ensure_available(name)
+            def invoke_provider():
                 try:
                     result = attribute(*args, **kwargs)
                     if coordinated:
@@ -351,8 +350,8 @@ class _ThreadLocalTrendsProxy:
                     if coordinated and isinstance(exc, ProviderRateLimitError):
                         trends_request_pacer.note_rate_limit(exc)
                     raise
-                except SharedStateUnavailableError:
-                    raise ProviderCoordinationUnavailableError("google_trends", name) from None
+                except (SharedStateUnavailableError, TrendsCooldownError):
+                    raise
                 except (ValueError, TypeError):
                     raise
                 except Exception as exc:
@@ -364,6 +363,17 @@ class _ThreadLocalTrendsProxy:
                     if coordinated and isinstance(classified, ProviderRateLimitError):
                         trends_request_pacer.note_rate_limit(exc)
                     raise classified from exc
+
+            def invoke():
+                if not coordinated:
+                    return invoke_provider()
+                try:
+                    with trends_request_pacer.operation():
+                        return invoke_provider()
+                except SharedStateUnavailableError:
+                    raise ProviderCoordinationUnavailableError("google_trends", name) from None
+                except TrendsCooldownError:
+                    raise ProviderRateLimitError("google_trends", name) from None
 
             if coordinated:
                 return trends_interest_cache.get_or_load(name, args, kwargs, invoke)

@@ -33,6 +33,12 @@ MAX_CACHE_ENTRIES = 256
 MAX_QUEUE_SECONDS = 12.0
 EMPTY_RESULT_TTL_SECONDS = 3.0
 _STATE_MARKER = b"trendpulse-shared-state-v1\n"
+_OPERATION_MARKER = b"trendpulse-operation-guard-v1\n"
+UNCERTAIN_RECOVERY_COOLDOWN_SECONDS = 86_400
+_OPERATION_SCHEMA = (
+    "CREATE TABLE operation_guard (id INTEGER PRIMARY KEY CHECK(id=1), "
+    "owner TEXT NOT NULL, started_at REAL NOT NULL)"
+)
 _STATE_SCHEMA = {
     "pacing": (
         "CREATE TABLE pacing ("
@@ -129,6 +135,7 @@ class SharedTrendsState:
         self._db_path = root / "state.sqlite3"
         self._key_path = root / "key.bin"
         self._marker_path = root / ".state-created-v1"
+        self._operation_marker_path = root / ".operation-guard-v1"
         self._clock = clock
         self._sleep = sleeper
         lock_path = root / ".state-init.lock"
@@ -140,15 +147,22 @@ class SharedTrendsState:
             database = _regular_file(self._db_path)
             key = _regular_file(self._key_path)
             marker = _regular_file(self._marker_path)
+            operation_marker = _regular_file(self._operation_marker_path)
+            if operation_marker is not None and _read_fixed(
+                self._operation_marker_path, len(_OPERATION_MARKER)
+            ) != _OPERATION_MARKER:
+                raise SharedStateUnavailableError()
             sidecars = [
                 _regular_file(Path(str(self._db_path) + suffix))
                 for suffix in ("-wal", "-shm", "-journal")
             ]
             if marker is not None and _read_fixed(self._marker_path, len(_STATE_MARKER)) != _STATE_MARKER:
                 raise SharedStateUnavailableError()
-            fresh = database is None and key is None and marker is None and not any(sidecars)
+            fresh = (database is None and key is None and marker is None
+                     and operation_marker is None and not any(sidecars))
             if fresh:
                 _create_private_file(self._marker_path, _STATE_MARKER)
+                _create_private_file(self._operation_marker_path, _OPERATION_MARKER)
                 _create_private_file(self._key_path, secrets.token_bytes(32))
                 _create_private_file(self._db_path, b"")
                 database = _regular_file(self._db_path)
@@ -163,9 +177,18 @@ class SharedTrendsState:
                         connection.execute("BEGIN IMMEDIATE")
                         for statement in _STATE_SCHEMA.values():
                             connection.execute(statement)
+                        connection.execute(_OPERATION_SCHEMA)
                         connection.execute("INSERT INTO pacing VALUES (1, 0, 0)")
-                # Read validation only for legacy/existing directories.
+                elif operation_marker is None:
+                    # Only migrate an exact pre-guard schema. Marker first:
+                    # interrupted migration must never recreate a lost guard.
+                    with connection:
+                        connection.execute("BEGIN IMMEDIATE")
+                        self._read_pacing(connection, legacy=True)
+                        _create_private_file(self._operation_marker_path, _OPERATION_MARKER)
+                        connection.execute(_OPERATION_SCHEMA)
                 self._read_pacing(connection)
+                self._read_operation(connection)
             if not fresh and marker is None:
                 _create_private_file(self._marker_path, _STATE_MARKER)
             if os.name != "nt":
@@ -181,6 +204,7 @@ class SharedTrendsState:
         try:
             connection.execute("PRAGMA trusted_schema=OFF")
             connection.execute("PRAGMA busy_timeout=3000")
+            connection.execute("PRAGMA synchronous=FULL")
         except BaseException:
             connection.close()
             raise
@@ -190,6 +214,7 @@ class SharedTrendsState:
         database = _regular_file(self._db_path)
         if (database is None or (database.st_dev, database.st_ino) != self._db_identity
                 or _read_fixed(self._marker_path, len(_STATE_MARKER)) != _STATE_MARKER
+                or _read_fixed(self._operation_marker_path, len(_OPERATION_MARKER)) != _OPERATION_MARKER
                 or not hmac.compare_digest(_read_fixed(self._key_path, 32), self._secret)):
             raise SharedStateUnavailableError()
         for suffix in ("-wal", "-shm", "-journal"):
@@ -197,7 +222,7 @@ class SharedTrendsState:
         return self._open_existing()
 
     @staticmethod
-    def _read_pacing(connection: sqlite3.Connection) -> tuple[float, float]:
+    def _read_pacing(connection: sqlite3.Connection, *, legacy: bool = False) -> tuple[float, float]:
         # A partial/corrupt database is not an empty, brand-new state.
         def canonical(sql):
             return " ".join(sql.lower().split()).replace(" if not exists ", " ")
@@ -206,6 +231,8 @@ class SharedTrendsState:
             "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
         ).fetchall()
         expected = {("table", name, canonical(sql)) for name, sql in _STATE_SCHEMA.items()}
+        if not legacy:
+            expected.add(("table", "operation_guard", canonical(_OPERATION_SCHEMA)))
         if (connection.execute("PRAGMA journal_mode").fetchone()[0] != "wal"
                 or any(not isinstance(sql, str) for _, _, sql in objects)
                 or {(kind, name, canonical(sql)) for kind, name, sql in objects} != expected):
@@ -215,13 +242,89 @@ class SharedTrendsState:
             raise SharedStateUnavailableError()
         return _checked_time(rows[0][1]), _checked_time(rows[0][2])
 
-    def check_available(self) -> None:
-        """Read the current durable gate without reserving any provider operation."""
+    @staticmethod
+    def _read_operation(connection: sqlite3.Connection) -> tuple[str, float] | None:
+        rows = connection.execute(
+            "SELECT id, owner, started_at FROM operation_guard LIMIT 2"
+        ).fetchall()
+        if not rows:
+            return None
+        if len(rows) != 1 or rows[0][0] != 1:
+            raise SharedStateUnavailableError()
+        _, owner, started_at = rows[0]
+        if (type(owner) is not str or len(owner) != 32
+                or any(ch not in "0123456789abcdef" for ch in owner)):
+            raise SharedStateUnavailableError()
+        return owner, _checked_time(started_at)
+
+    @classmethod
+    def _require_owner(cls, connection: sqlite3.Connection, owner: str | None) -> None:
+        active = cls._read_operation(connection)
+        if (active[0] if active else None) != owner:
+            # Busy and abandoned operations look alike without authenticated
+            # process liveness. Neither permits automatic takeover or retry.
+            raise SharedStateUnavailableError()
+
+    def check_available(self, *, owner: str | None = None) -> None:
+        """Read the durable gate without reserving any provider operation."""
         with self._connection() as connection:
             connection.execute("BEGIN")
             _, cooldown_until = self._read_pacing(connection)
             if cooldown_until > _checked_time(self._clock()):
                 raise SharedCooldownError("Google Trends shared rate limit cooldown")
+            self._require_owner(connection, owner)
+
+    def begin_operation(self) -> str:
+        """Commit a non-expiring uncertainty marker before any provider work."""
+        owner = secrets.token_hex(16)
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            _, cooldown_until = self._read_pacing(connection)
+            now = _checked_time(self._clock())
+            if cooldown_until > now:
+                raise SharedCooldownError("Google Trends shared rate limit cooldown")
+            self._require_owner(connection, None)
+            connection.execute("INSERT INTO operation_guard VALUES (1, ?, ?)", (owner, now))
+            connection.commit()
+        return owner
+
+    def finish_operation(self, owner: str, *, cooldown_seconds: float = 0) -> None:
+        """Atomically publish a known outcome's cooldown and retire its own marker."""
+        duration = min(_checked_time(cooldown_seconds), float(UNCERTAIN_RECOVERY_COOLDOWN_SECONDS))
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self._read_pacing(connection)
+            active = self._read_operation(connection)
+            if active is None or active[0] != owner:
+                raise SharedStateUnavailableError()
+            if duration:
+                until = _checked_time(_checked_time(self._clock()) + duration)
+                connection.execute(
+                    "UPDATE pacing SET cooldown_until=MAX(cooldown_until, ?) WHERE id=1", (until,)
+                )
+            connection.execute("DELETE FROM operation_guard WHERE id=1 AND owner=?", (owner,))
+            connection.commit()
+
+    def pending_operation(self) -> dict[str, str | float] | None:
+        """Operator-only local inspection; no provider call or mutation."""
+        with self._connection() as connection:
+            connection.execute("BEGIN")
+            self._read_pacing(connection)
+            active = self._read_operation(connection)
+            return {"owner": active[0], "started_at": active[1]} if active else None
+
+    def reconcile_abandoned_operation(
+        self, owner: str, *, confirm_all_participants_stopped: bool = False
+    ) -> None:
+        """Explicit offline recovery with a full conservative cooldown.
+
+        The operator must independently establish that all participating
+        processes and in-flight requests have stopped. This method cannot
+        verify that attestation. Never call it to release a live operation.
+        """
+        if confirm_all_participants_stopped is not True:
+            raise ValueError("Offline reconciliation requires all participants stopped")
+        self.finish_operation(owner, cooldown_seconds=UNCERTAIN_RECOVERY_COOLDOWN_SECONDS)
 
     @contextmanager
     def _connection(self):
@@ -232,7 +335,10 @@ class SharedTrendsState:
                 connection.rollback()
                 raise
 
-    def reserve(self, *, delay_seconds: float, max_wait_seconds: float = MAX_QUEUE_SECONDS) -> None:
+    def reserve(
+        self, *, delay_seconds: float, max_wait_seconds: float = MAX_QUEUE_SECONDS,
+        owner: str | None = None,
+    ) -> None:
         """Atomically reserve a future slot before sending an upstream request."""
         delay = _checked_time(delay_seconds)
         max_wait_seconds = _checked_time(max_wait_seconds)
@@ -243,6 +349,7 @@ class SharedTrendsState:
             if cooldown_until > now:
                 connection.rollback()
                 raise SharedCooldownError("Google Trends shared rate limit cooldown")
+            self._require_owner(connection, owner)
             scheduled = max(now, next_at)
             wait = scheduled - now
             if wait > max_wait_seconds:
@@ -257,7 +364,7 @@ class SharedTrendsState:
         if wait > 0:
             self._sleep(wait)
         # A sibling process may have received a 429 after our slot was reserved.
-        self.check_available()
+        self.check_available(owner=owner)
 
     def extend_cooldown(self, seconds: float) -> None:
         """Extend, never shorten, the shared cooldown after an upstream quota signal."""
