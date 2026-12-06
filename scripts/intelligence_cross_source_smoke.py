@@ -49,7 +49,7 @@ def assess(observations: list[dict[str, Any]]) -> dict[str, Any]:
             raise ValueError("Unrecognized evidence class")
         if item["record_count"] < 0:
             raise ValueError("Negative observation count")
-        normalized.append({
+        normalized_row = {
             "source": source,
             "evidence_class": item["source_class"],
             "status": item["status"],
@@ -58,7 +58,12 @@ def assess(observations: list[dict[str, Any]]) -> dict[str, Any]:
             "cache_replayed": item["cache_replayed"],
             "source_url": item["source_url"],
             "retrieved_at": item["retrieved_at"],
-        })
+        }
+        if item["status"] != "observed":
+            normalized_row["failure_reason"] = item["failure_reason"]
+            if "http_status" in item:
+                normalized_row["http_status"] = item["http_status"]
+        normalized.append(normalized_row)
     valid = [x for x in normalized if x["status"] == "observed"
              and x["records_in_bounded_sample"] > 0]
     classes = {x["evidence_class"] for x in valid}
@@ -120,8 +125,9 @@ def offline_safety_tests() -> int:
     from types import SimpleNamespace
 
     class FakeSession:
-        def __init__(self, unavailable: bool):
+        def __init__(self, unavailable: bool, failure=None):
             self.unavailable = unavailable
+            self.failure = failure or {}
             self.calls: list[str] = []
 
         async def call_tool(self, name, arguments, **kwargs):
@@ -138,6 +144,8 @@ def offline_safety_tests() -> int:
                 "source_url": "https://example.invalid",
                 "cache_hit": replay,
             }
+            if self.unavailable and source == "cordis":
+                payload.update(self.failure)
             return SimpleNamespace(isError=False, structuredContent=payload)
 
     with tempfile.TemporaryDirectory(prefix="cross-source-offline-") as root:
@@ -153,13 +161,41 @@ def offline_safety_tests() -> int:
         assert diagnostic["cache_replay_all"] is False
         assert not diagnostic["customer_purchasing_intent_validated"]
 
+        session = FakeSession(unavailable=True, failure={"reason": "HTTPError", "http_status": 302})
+        rows = asyncio.run(probe_sources(session))
+        assert finish_live_report(rows, report) == 1
+        diagnostic = json.loads(report.read_text(encoding="utf-8"))
+        assert diagnostic["sources"][0]["failure_reason"] == "HTTPError"
+        assert diagnostic["sources"][0]["http_status"] == 302
+
+        session = FakeSession(unavailable=True, failure={
+            "status": "invalid_source_shape", "reason": "untrusted payload", "http_status": True,
+        })
+        rows = asyncio.run(probe_sources(session))
+        assert finish_live_report(rows, report) == 1
+        diagnostic = json.loads(report.read_text(encoding="utf-8"))
+        assert diagnostic["sources"][0]["status"] == "invalid_source_shape"
+        assert diagnostic["sources"][0]["failure_reason"] == "invalid_source_shape"
+        assert "http_status" not in diagnostic["sources"][0]
+        assert "untrusted payload" not in report.read_text(encoding="utf-8")
+        assert diagnostic["failed_sources"] == ["cordis"]
+        assert diagnostic["unavailable_sources"] == []
+
+        session = FakeSession(unavailable=True, failure={"source": "cellar"})
+        try:
+            asyncio.run(probe_sources(session))
+        except AssertionError as exc:
+            assert str(exc) == "Source identity mismatch"
+        else:
+            raise AssertionError("Mismatched failed source was incorrectly accepted")
+
         session = FakeSession(unavailable=False)
         rows = asyncio.run(probe_sources(session))
         assert finish_live_report(rows, report) == 0
         assert json.loads(report.read_text(encoding="utf-8"))["status"] == "passed"
 
     print(json.dumps({"mode": "offline", "status": "passed",
-                      "cases": 8, "spurious_opportunity_scores": 0}), flush=True)
+                      "cases": 11, "spurious_opportunity_scores": 0}), flush=True)
     return 0
 
 
@@ -211,20 +247,40 @@ async def probe_sources(session: ClientSession) -> list[dict[str, Any]]:
         now = time.perf_counter()
         first = await call(session, {**arguments, "execute": True})
         cold_ms = round((time.perf_counter() - now) * 1000)
+        if first.get("source") != source:
+            raise AssertionError("Source identity mismatch")
         if first.get("status") != "observed":
             # Preserve a bounded failure record and continue independent probes.
             # Never treat an unavailable source as positive evidence.
-            output.append({
+            status = first.get("status")
+            if status not in ("unavailable", "invalid_source_shape"):
+                raise AssertionError("Unexpected provider status")
+            reason = first.get("reason")
+            # Only known diagnostic codes are safe; never copy provider error text.
+            known_reasons = (
+                "HTTPError", "URLError", "TimeoutError", "OSError", "UnicodeError",
+                "UnicodeDecodeError", "JSONDecodeError", "ParseError", "Error",
+                "provider_cooldown",
+            )
+            failure_reason = (
+                status if status == "invalid_source_shape"
+                else reason if reason in known_reasons else "unclassified"
+            )
+            failure = {
                 "source": source, "source_class": signal_class,
-                "record_count": 0, "status": "unavailable",
+                "record_count": 0, "status": status, "failure_reason": failure_reason,
                 "topic_seen_in_sample": False, "cache_replayed": False,
                 "source_url": None, "retrieved_at": None,
                 "cold_ms": cold_ms, "cached_ms": None,
-            })
-            print(json.dumps({"source": source, "status": "unavailable"}), flush=True)
+            }
+            diagnostic = {"source": source, "status": status, "failure_reason": failure_reason}
+            http_status = first.get("http_status")
+            if type(http_status) is int and 100 <= http_status <= 599:
+                failure["http_status"] = http_status
+                diagnostic["http_status"] = http_status
+            output.append(failure)
+            print(json.dumps(diagnostic), flush=True)
             continue
-        if first.get("source") != source:
-            raise AssertionError("Source identity mismatch")
         if first.get("evidence_level") != "public_source_snapshot_not_purchasing_validation":
             raise AssertionError("Source was incorrectly promoted to purchasing proof")
         if not first.get("source_documentation") or not first.get("retrieved_at"):
@@ -274,7 +330,8 @@ def finish_live_report(output: list[dict[str, Any]], report: Path) -> int:
         and not result["opportunity_rankable"]
     )
     result["status"] = "passed" if passed else "failed"
-    result["unavailable_sources"] = failures
+    result["failed_sources"] = failures
+    result["unavailable_sources"] = [row["source"] for row in output if row["status"] == "unavailable"]
     result["checked_at"] = datetime.now(timezone.utc).isoformat()
     result["mode"] = "live_mcp_cross_source"
     result["cache_replay_all"] = all(x["cache_replayed"] for x in output)
