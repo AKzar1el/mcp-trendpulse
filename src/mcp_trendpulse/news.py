@@ -55,6 +55,7 @@ from mcp_trendpulse.provider_metrics import provider_metrics
 from mcp_trendpulse.provider_health import source_health
 from mcp_trendpulse._blocking_workers import run_worker_with_slot
 from mcp_trendpulse._optional_callbacks import OptionalCallbackPool
+from mcp_trendpulse._safe_export import ExportCleanupError, write_text_export
 from mcp_trendpulse.google_news_safe_decode import decode_google_news_url_pinned
 from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
 from mcp_trendpulse.trends_rate_control import (
@@ -1607,11 +1608,14 @@ def save_article_to_json(
 
     payload = json.dumps(normalize_collections(article_data), indent=4)
     try:
-        with open(filename, "x" if fail_if_exists else "w", encoding="utf-8") as f:
-            f.write(payload)
-        logger.debug(f"Article saved to {filename}")
-    except OSError as e:
-        logger.error(f"Failed to save article to {filename}: {e}")
+        write_text_export(filename, payload, replace_existing=not fail_if_exists)
+        logger.debug("Article JSON export completed")
+    except ExportCleanupError as exc:
+        logger.error("%s", exc)
+        if raise_on_error:
+            raise
+    except (OSError, UnicodeError):
+        logger.error("Failed to save article JSON")
         if raise_on_error:
             raise
 

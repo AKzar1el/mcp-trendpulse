@@ -58,7 +58,8 @@ def test_save_article_to_json_handles_invalid_path(caplog, tmp_path):
     save_article_to_json(_article(), str(filename))
 
     assert not filename.exists()
-    assert f"Failed to save article to {filename}" in caplog.text
+    assert "Failed to save article JSON" in caplog.text
+    assert str(filename) not in caplog.text
 
 
 def test_save_article_exclusive_export_preserves_existing_file(tmp_path):
@@ -86,3 +87,21 @@ def test_save_article_to_json_does_not_stringify_unsupported_values(tmp_path):
     with pytest.raises(TypeError, match="not JSON serializable"):
         save_article_to_json(article, str(tmp_path / "article.json"))
     assert not (tmp_path / "article.json").exists()
+
+
+
+def test_article_replace_failure_keeps_previous_json(monkeypatch, tmp_path):
+    from mcp_trendpulse import _safe_export
+
+    target = tmp_path / "article.json"
+    target.write_bytes(b'{"previous":true}')
+
+    def fail(handle, payload):
+        handle.write(payload[:10])
+        raise OSError("synthetic disk failure")
+
+    monkeypatch.setattr(_safe_export, "_write_staged_payload", fail)
+    with pytest.raises(OSError):
+        save_article_to_json(_article(), str(target), raise_on_error=True)
+    assert target.read_bytes() == b'{"previous":true}'
+    assert list(tmp_path.iterdir()) == [target]

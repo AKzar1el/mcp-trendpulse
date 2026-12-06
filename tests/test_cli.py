@@ -310,36 +310,19 @@ def test_brief_pack_watch_json_never_overwrites_existing_file_before_fetch(tmp_p
 
 def test_brief_pack_watch_json_removes_partial_evidence_after_write_failure(tmp_path):
     target = tmp_path / "watch.json"
-    original_open = Path.open
     providers = FakeBriefProviders()
     providers.trends.get_trends = AsyncMock(return_value=[
         {"date": f"2026-09-{day:02d}", "keyword": "ChatGPT", "value": day * 4}
         for day in range(1, 9)
     ])
 
-    class InterruptedWrite:
-        def __init__(self, handle):
-            self.handle = handle
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            self.handle.close()
-
-        def write(self, payload):
-            self.handle.write(payload[:8])
-            self.handle.flush()
-            raise OSError(errno.ENOSPC, "simulated disk full")
-
-    def fail_mid_write(path, mode="r", *args, **kwargs):
-        handle = original_open(path, mode, *args, **kwargs)
-        if path == target and mode == "x":
-            return InterruptedWrite(handle)
-        return handle
+    def fail_mid_write(handle, payload):
+        handle.write(payload[:8])
+        handle.flush()
+        raise OSError(errno.ENOSPC, "simulated disk full")
 
     with (
-        patch.object(Path, "open", fail_mid_write),
+        patch("mcp_trendpulse._safe_export._write_staged_payload", side_effect=fail_mid_write),
         patch("mcp_trendpulse.cli.get_provider_set", return_value=providers),
     ):
         result = CliRunner().invoke(cli_module.cli, [
@@ -2762,26 +2745,12 @@ def test_brief_review_csv_saves_incomplete_report_and_refuses_overwrite_or_inval
 def test_brief_review_output_file_removes_partial_file_on_write_error(tmp_path):
     evidence = _saved_mock_brief(tmp_path)
     target = tmp_path / "partial-review.csv"
-    original_open = Path.open
+    def fail_mid_write(handle, payload):
+        handle.write(payload[:12])
+        handle.flush()
+        raise OSError(errno.ENOSPC, "simulated disk full")
 
-    class PartialWriter:
-        def __enter__(self):
-            self.handle = original_open(target, "x", encoding="utf-8", newline="\n")
-            return self
-
-        def write(self, content):
-            self.handle.write(content[:12])
-            raise OSError(errno.ENOSPC, "simulated disk full")
-
-        def __exit__(self, *_):
-            self.handle.close()
-
-    def faulting_open(path, mode="r", *args, **kwargs):
-        if path == target and mode == "x":
-            return PartialWriter()
-        return original_open(path, mode, *args, **kwargs)
-
-    with patch.object(Path, "open", new=faulting_open):
+    with patch("mcp_trendpulse._safe_export._write_staged_payload", side_effect=fail_mid_write):
         result = CliRunner().invoke(cli_module.cli, [
             "brief-review", "--evidence", str(evidence), "--format", "csv", "--output-file", str(target),
         ])
@@ -3248,26 +3217,12 @@ def test_brief_compare_output_file_removes_its_partial_file_on_write_error(tmp_p
     after = tmp_path / "after.json"
     after.write_bytes(before.read_bytes())
     target = tmp_path / "interrupted.csv"
-    original_open = Path.open
+    def fail_mid_write(handle, payload):
+        handle.write(payload[:12])
+        handle.flush()
+        raise OSError(errno.ENOSPC, "simulated disk full")
 
-    class PartialWriter:
-        def __enter__(self):
-            self.handle = original_open(target, "x", encoding="utf-8", newline="\n")
-            return self
-
-        def write(self, content):
-            self.handle.write(content[:12])
-            raise OSError(errno.ENOSPC, "simulated disk full")
-
-        def __exit__(self, *_):
-            self.handle.close()
-
-    def faulting_open(path, mode="r", *args, **kwargs):
-        if path == target and mode == "x":
-            return PartialWriter()
-        return original_open(path, mode, *args, **kwargs)
-
-    with patch.object(Path, "open", new=faulting_open):
+    with patch("mcp_trendpulse._safe_export._write_staged_payload", side_effect=fail_mid_write):
         result = CliRunner().invoke(cli_module.cli, [
             "brief-compare", "--before", str(before), "--after", str(after),
             "--format", "csv", "--output-file", str(target),

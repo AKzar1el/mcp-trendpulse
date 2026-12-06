@@ -16,6 +16,7 @@ from pathlib import Path
 import click
 from mcp_trendpulse.config import GOOGLE_NEWS_MAX_RESULTS, load_environment
 from mcp_trendpulse.errors import ProviderError, ProviderErrorCode
+from mcp_trendpulse._safe_export import ExportCleanupError, write_text_export
 # Delay heavyweight news/browser/NLP imports until a CLI command needs them.
 # Click help text preserves the underlying news API documentation.
 def _news_export(name):
@@ -256,7 +257,7 @@ def watch_preview_all(evidence_files, output_format, output_file):
     from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES, WatchStore, evaluate_watch, parse_evidence
 
     try:
-        if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
+        if output_file is not None and (output_file.exists() or output_file.is_symlink() or not output_file.parent.is_dir()):
             raise ValueError("Preview destination must be a new file in an existing directory")
         if len(evidence_files) > 12:
             raise ValueError("At most 12 evidence files may be reviewed at once")
@@ -664,24 +665,20 @@ def site(site, period, max_results, no_nlp, headlines_only, headline_format, out
     asyncio.run(_site())
 
 
-def _save_new_brief_report(destination, report, *, kind, label="Demand Brief"):
-    """Write an already-validated offline report without overwriting existing files."""
-    if destination.exists() or not destination.parent.is_dir():
-        raise click.ClickException(f"{kind.capitalize()} destination must be a new file in an existing directory.")
-    created = False
+def _write_new_export(destination, report, *, label):
     try:
-        with destination.open("x", encoding="utf-8", newline="\n") as handle:
-            created = True
-            handle.write(report)
-    except OSError as exc:
-        if created:
-            try:
-                destination.unlink()
-            except OSError:
-                raise click.ClickException(
-                    f"{kind.capitalize()} write failed; partial file may remain at {destination}: {exc}"
-                ) from exc
-        raise click.ClickException(f"{kind.capitalize()} file was not saved: {exc}") from exc
+        write_text_export(destination, report)
+    except ExportCleanupError as exc:
+        raise click.ClickException(str(exc)) from exc
+    except (OSError, UnicodeError) as exc:
+        raise click.ClickException(f"{label} file was not saved: {exc}") from exc
+
+
+def _save_new_brief_report(destination, report, *, kind, label="Demand Brief"):
+    """Publish an already-validated report without overwriting existing files."""
+    if destination.exists() or destination.is_symlink() or not destination.parent.is_dir():
+        raise click.ClickException(f"{kind.capitalize()} destination must be a new file in an existing directory.")
+    _write_new_export(destination, report, label=kind.capitalize())
     click.echo(f"Wrote {label} {kind} to {destination}", err=True)
 
 
@@ -727,7 +724,7 @@ def brief_compare(before_path, after_path, compare_format, output_file, as_of, m
     """Compare two compatible saved evidence files without querying providers."""
     from mcp_trendpulse.brief_review import MAX_EVIDENCE_BYTES, compare_saved_briefs
 
-    if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
+    if output_file is not None and (output_file.exists() or output_file.is_symlink() or not output_file.parent.is_dir()):
         raise click.ClickException("Comparison destination must be a new file in an existing directory.")
     try:
         with before_path.open("rb") as handle:
@@ -763,7 +760,7 @@ def brief_audit(evidence_paths, audit_format, output_file, as_of, max_age_days):
     """Summarize independently saved evidence quality without comparing interest indices."""
     from mcp_trendpulse.brief_audit import audit_saved_briefs
 
-    if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
+    if output_file is not None and (output_file.exists() or output_file.is_symlink() or not output_file.parent.is_dir()):
         raise click.ClickException("Audit destination must be a new file in an existing directory.")
     try:
         report, needs_attention = audit_saved_briefs(
@@ -793,7 +790,7 @@ def rss_review(evidence, review_format, output_file, contains, publisher_breakdo
     """Review exact-URL duplicates, missing metadata and evidence limitations offline."""
     from mcp_trendpulse.rss_review import MAX_RSS_EVIDENCE_BYTES, review_saved_rss_headlines
 
-    if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
+    if output_file is not None and (output_file.exists() or output_file.is_symlink() or not output_file.parent.is_dir()):
         raise click.ClickException("RSS review destination must be a new file in an existing directory.")
     try:
         if evidence.is_symlink():
@@ -834,7 +831,7 @@ def rss_compare(older, newer, comparison_format, output_file, contains, sort_url
 
     if older == newer or older.resolve() == newer.resolve():
         raise click.ClickException("RSS comparison requires two distinct captures.")
-    if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
+    if output_file is not None and (output_file.exists() or output_file.is_symlink() or not output_file.parent.is_dir()):
         raise click.ClickException("RSS comparison destination must be a new file in an existing directory.")
     try:
         if older.is_symlink() or newer.is_symlink():
@@ -881,7 +878,7 @@ def brief_pack(keywords, markets, timeframe, output_format, output_file, watch_e
     if output_file is not None:
         if output_format not in ("json", "csv", "markdown"):
             raise click.UsageError("--output-file requires --format json, csv or markdown; use --watch-evidence-file for watch-json.")
-        if output_file.exists() or not output_file.parent.is_dir():
+        if output_file.exists() or output_file.is_symlink() or not output_file.parent.is_dir():
             raise click.ClickException("Evidence destination must be a new file in an existing directory.")
     if output_format == "watch-json" and allow_partial:
         raise click.UsageError("--allow-partial cannot be used with --format watch-json.")
@@ -890,25 +887,14 @@ def brief_pack(keywords, markets, timeframe, output_format, output_file, watch_e
     if watch_evidence_file is not None:
         if output_format != "watch-json":
             raise click.UsageError("--watch-evidence-file requires --format watch-json.")
-        if watch_evidence_file.exists() or not watch_evidence_file.parent.is_dir():
+        if watch_evidence_file.exists() or watch_evidence_file.is_symlink() or not watch_evidence_file.parent.is_dir():
             raise click.ClickException("Watch evidence destination must be a new file in an existing directory.")
 
     def emit_document(document, incomplete):
         if output_file is None:
             click.echo(document, nl=False)
             return
-        created = False
-        try:
-            with output_file.open("x", encoding="utf-8", newline="\n") as handle:
-                created = True
-                handle.write(document)
-        except OSError as exc:
-            if created:
-                try:
-                    output_file.unlink()
-                except OSError:
-                    pass
-            raise click.ClickException(f"Demand Brief evidence file was not saved: {exc}") from exc
+        _write_new_export(output_file, document, label="Demand Brief evidence")
         label = "incomplete Demand Brief evidence" if incomplete else "Demand Brief evidence"
         click.echo(f"Wrote {label} to {output_file}", err=True)
 
@@ -946,18 +932,7 @@ def brief_pack(keywords, markets, timeframe, output_format, output_file, watch_e
                     if watch_evidence_file is None:
                         click.echo(payload, nl=False)
                     else:
-                        created = False
-                        try:
-                            with watch_evidence_file.open("x", encoding="utf-8", newline="\n") as handle:
-                                created = True
-                                handle.write(payload)
-                        except OSError as exc:
-                            if created:
-                                try:
-                                    watch_evidence_file.unlink()
-                                except OSError:
-                                    pass
-                            raise click.ClickException(f"Watch evidence file was not saved: {exc}") from exc
+                        _write_new_export(watch_evidence_file, payload, label="Watch evidence")
                         click.echo(f"Wrote Watch evidence to {watch_evidence_file}")
                     return
                 invalid_points_container = not isinstance(raw_points, (list, tuple))
@@ -1456,7 +1431,7 @@ def _require_rss_headline_mode(output_format, headlines_only, output_file=None):
     if output_file is not None:
         if not headlines_only or output_format not in ("json", "csv"):
             raise click.UsageError("--output-file requires --format json or csv and --headlines-only.")
-        if output_file.exists() or not output_file.parent.is_dir():
+        if output_file.exists() or output_file.is_symlink() or not output_file.parent.is_dir():
             raise click.ClickException("RSS headline destination must be a new file in an existing directory.")
 
 
@@ -1526,7 +1501,7 @@ def print_articles(articles, *, export_dir=None):
         if len(paths) != len(set(paths)):
             raise click.ClickException("Duplicate article URLs in this result; no JSON files were written.")
         for path in paths:
-            if path.exists():
+            if path.exists() or path.is_symlink():
                 raise click.ClickException(f"Article JSON already exists; refusing to overwrite: {path}")
 
     for index, article in enumerate(articles):
@@ -1540,7 +1515,9 @@ def print_articles(articles, *, export_dir=None):
             path = paths[index]
             try:
                 save_article_to_json(article, str(path), fail_if_exists=True, raise_on_error=True)
-            except (OSError, TypeError) as exc:
+            except ExportCleanupError as exc:
+                raise click.ClickException(str(exc)) from exc
+            except (OSError, TypeError, UnicodeError) as exc:
                 raise click.ClickException(f"Article JSON was not saved to {path}: {exc}") from exc
 
 
