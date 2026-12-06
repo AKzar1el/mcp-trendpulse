@@ -211,6 +211,23 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _cordis_auth_redirect(plan: Plan, error: HTTPError) -> bool:
+    """Classify the known CORDIS login redirect without following or exposing it."""
+    if plan.source != "cordis" or error.code not in (301, 302, 303, 307, 308):
+        return False
+    location = error.headers.get("Location", "") if error.headers else ""
+    if not isinstance(location, str):
+        return False
+    try:
+        target = urlsplit(location)
+    except ValueError:
+        return False
+    same_origin = (target.scheme == "https" and target.netloc == "cordis.europa.eu")
+    relative = (not target.scheme and not target.netloc
+                and location.startswith("/") and not location.startswith("//"))
+    return (same_origin or relative) and target.path == "/oauth2/start"
+
+
 class BudgetCache:
     """Per-source UTC-day request budget with durable cache and SQLite locking."""
 
@@ -412,6 +429,8 @@ def _collect_under_lock(
     except HTTPError as exc:
         failure = {"source": plan.source, "status": "unavailable", "reason": "HTTPError",
                    "http_status": exc.code, "retry_automatically": False, "cache_hit": False}
+        if _cordis_auth_redirect(plan, exc):
+            failure["access_gate"] = "authentication_required"
         if exc.code in (429, 503):
             retry_header = exc.headers.get("Retry-After", "") if exc.headers else ""
             delay = int(retry_header) if retry_header.isdigit() and len(retry_header) <= 6 else 90

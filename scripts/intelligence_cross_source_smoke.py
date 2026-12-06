@@ -63,6 +63,8 @@ def assess(observations: list[dict[str, Any]]) -> dict[str, Any]:
             normalized_row["failure_reason"] = item["failure_reason"]
             if "http_status" in item:
                 normalized_row["http_status"] = item["http_status"]
+            if item.get("access_gate") == "authentication_required":
+                normalized_row["access_gate"] = "authentication_required"
         normalized.append(normalized_row)
     valid = [x for x in normalized if x["status"] == "observed"
              and x["records_in_bounded_sample"] > 0]
@@ -161,15 +163,19 @@ def offline_safety_tests() -> int:
         assert diagnostic["cache_replay_all"] is False
         assert not diagnostic["customer_purchasing_intent_validated"]
 
-        session = FakeSession(unavailable=True, failure={"reason": "HTTPError", "http_status": 302})
+        session = FakeSession(unavailable=True, failure={
+            "reason": "HTTPError", "http_status": 302, "access_gate": "authentication_required",
+        })
         rows = asyncio.run(probe_sources(session))
         assert finish_live_report(rows, report) == 1
         diagnostic = json.loads(report.read_text(encoding="utf-8"))
         assert diagnostic["sources"][0]["failure_reason"] == "HTTPError"
         assert diagnostic["sources"][0]["http_status"] == 302
+        assert diagnostic["sources"][0]["access_gate"] == "authentication_required"
 
         session = FakeSession(unavailable=True, failure={
             "status": "invalid_source_shape", "reason": "untrusted payload", "http_status": True,
+            "access_gate": "untrusted payload",
         })
         rows = asyncio.run(probe_sources(session))
         assert finish_live_report(rows, report) == 1
@@ -177,6 +183,7 @@ def offline_safety_tests() -> int:
         assert diagnostic["sources"][0]["status"] == "invalid_source_shape"
         assert diagnostic["sources"][0]["failure_reason"] == "invalid_source_shape"
         assert "http_status" not in diagnostic["sources"][0]
+        assert "access_gate" not in diagnostic["sources"][0]
         assert "untrusted payload" not in report.read_text(encoding="utf-8")
         assert diagnostic["failed_sources"] == ["cordis"]
         assert diagnostic["unavailable_sources"] == []
@@ -278,6 +285,11 @@ async def probe_sources(session: ClientSession) -> list[dict[str, Any]]:
             if type(http_status) is int and 100 <= http_status <= 599:
                 failure["http_status"] = http_status
                 diagnostic["http_status"] = http_status
+            if (source == "cordis" and status == "unavailable" and reason == "HTTPError"
+                    and type(http_status) is int
+                    and http_status in (301, 302, 303, 307, 308)
+                    and first.get("access_gate") == "authentication_required"):
+                failure["access_gate"] = diagnostic["access_gate"] = "authentication_required"
             output.append(failure)
             print(json.dumps(diagnostic), flush=True)
             continue

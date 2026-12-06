@@ -1196,8 +1196,12 @@ Unknown upstream error text, response bodies and credential-bearing strings
 are never copied into user-facing output. The original provider budget,
 cache, requests, research classification and candidate ranking are unchanged.
 A failed or incomplete source is NOT evidence of zero underlying demand.
-The observed CORDIS failure's exact cause remains unverified until a fresh
-safe diagnostic is available.
+On 2026-12-06, a bounded local query returned HTTP 302 to CORDIS's own
+OAuth login route. The collector reports this known redirect as
+`access_gate: authentication_required` while retaining `unavailable` and the
+HTTP status. The redirect is not followed, its query string is not exposed,
+and the live cross-source smoke still fails when a required provider is
+unavailable. This does not establish a permanent change to CORDIS access.
 
 ### Independent follow-up must not depend on promotion to the growth watchlist (2026-11-20)
 
