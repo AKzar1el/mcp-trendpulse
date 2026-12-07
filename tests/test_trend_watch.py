@@ -738,6 +738,19 @@ def test_zero_baseline_is_not_an_infinite_growth_alert(tmp_path):
     assert store.get(rule.id).last_alert_date is None
 
 
+@pytest.mark.parametrize("literal", [b"1e-9999", b"-1e-9999"])
+def test_watch_rejects_underflowed_nonzero_values_without_recording(tmp_path, literal):
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    payload = evidence(rule.keyword, rule.market, [10, 10, 80, 100]).replace(b'"value": 10', b'"value": ' + literal, 2)
+
+    with pytest.raises(ValueError, match="underflows to zero"):
+        store.preview(rule.id, payload)
+    with pytest.raises(ValueError, match="underflows to zero"):
+        store.evaluate_and_record(rule.id, payload)
+    assert store.get(rule.id).last_alert_date is None
+
+
 @pytest.mark.parametrize("baseline", [1e-310, 5e-324])
 def test_positive_baseline_overflow_abstains_without_recording(tmp_path, baseline):
     store = WatchStore(tmp_path)

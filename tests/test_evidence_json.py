@@ -53,6 +53,18 @@ def test_json_preserves_finite_floats_and_numeric_strings():
     ]
 
 
+@pytest.mark.parametrize("literal", [b"1e-9999", b"-1E-9999", b"2.4e-324", b"-0.01e-9999"])
+def test_json_rejects_nonzero_numbers_that_underflow(literal):
+    with pytest.raises(ValueError, match="underflows to zero"):
+        load_evidence_json(b'{"metadata":{"value":' + literal + b'}}')
+
+
+def test_json_preserves_exact_zero_and_representable_subnormal_numbers():
+    assert load_evidence_json(b'[0e-9999, -0.0E-9999, 3e-324, -5e-324, "1e-9999"]') == [
+        0.0, -0.0, 5e-324, -5e-324, "1e-9999",
+    ]
+
+
 @pytest.mark.parametrize("payload", [
     b'"\\ud800"',
     b'{"metadata":["\\udfff"]}',
