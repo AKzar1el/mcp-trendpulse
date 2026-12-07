@@ -614,6 +614,36 @@ def test_mcp_prompt_registered_without_changing_six_hosted_tools():
     assert len(asyncio.run(hosted_mcp.list_tools())) == 6
 
 
+@pytest.mark.parametrize("payload", [
+    '[{"value": 10, "value": 20}]',
+    '[{"value": NaN}]',
+    '[{"value": 1e9999}]',
+    '[{"value": 1e-9999}]',
+    r'[{"term": "\ud800"}]',
+    '[{"term": "' + chr(0xd800) + '"}]',
+    '[' * 65 + '0' + ']' * 65,
+])
+def test_mcp_prompt_rejects_ambiguous_evidence_before_synthesis(monkeypatch, payload):
+    from mcp_trendpulse import intelligence_research
+    from mcp_trendpulse.hosted import source_evidence_research_report
+
+    def forbid(_payload):
+        raise AssertionError("Invalid JSON reached research synthesis")
+
+    monkeypatch.setattr(intelligence_research, "synthesize_public_research", forbid)
+    with pytest.raises(ValueError, match="Invalid or unsafe offline source evidence"):
+        source_evidence_research_report(payload, "json")
+
+
+def test_mcp_prompt_size_limit_counts_utf8_bytes():
+    from mcp_trendpulse.hosted import source_evidence_research_report
+
+    # Fewer characters than the limit, but more bytes after UTF-8 encoding.
+    payload = '"' + '\u00e9' * (MAX_INPUT_BYTES // 2) + '"'
+    with pytest.raises(ValueError, match="invalid or oversized"):
+        source_evidence_research_report(payload, "json")
+
+
 def test_real_fixture_cli_text_and_json_are_readable_and_sourced():
     runner = CliRunner()
     json_out = runner.invoke(cli, [
