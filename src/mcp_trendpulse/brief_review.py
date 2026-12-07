@@ -48,7 +48,14 @@ def _date_label(value):
 def _is_number(value, *, interest=False):
     if value is None:
         return False
-    if type(value) not in (int, float) or not math.isfinite(value):
+    if type(value) not in (int, float):
+        raise ValueError("Non-finite or nonnumeric evidence value")
+    try:
+        finite = math.isfinite(value)
+    except OverflowError as exc:
+        # JSON integers can exceed the finite floating-point range.
+        raise ValueError("Non-finite or nonnumeric evidence value") from exc
+    if not finite:
         raise ValueError("Non-finite or nonnumeric evidence value")
     if interest and not 0 <= value <= 100:
         raise ValueError("Out-of-range relative-interest index")
