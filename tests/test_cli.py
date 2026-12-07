@@ -2708,6 +2708,30 @@ def test_saved_brief_rejects_excessive_json_nesting_without_partial_output(tmp_p
     assert not destination.exists()
 
 
+@pytest.mark.parametrize("command", ["brief-review", "brief-compare", "brief-audit"])
+@pytest.mark.parametrize("field", ["latest_index", "growth_3m_pct", "growth_1y_pct"])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_saved_brief_rejects_numeric_overflow_without_partial_output(tmp_path, command, field, sign):
+    good = _saved_mock_brief(tmp_path)
+    data = json.loads(good.read_text(encoding="utf-8"))
+    data["markets"][0]["keywords"][0][field] = sign * 10**400
+    malformed = tmp_path / "overflow.json"
+    malformed.write_text(json.dumps(data), encoding="utf-8")
+    destination = tmp_path / "report.json"
+    if command == "brief-review":
+        args = [command, "--evidence", str(malformed)]
+    elif command == "brief-compare":
+        args = [command, "--before", str(good), "--after", str(malformed)]
+    else:
+        args = [command, "--evidence", str(good), "--evidence", str(malformed)]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [*args, "--format", "json", "--output-file", str(destination)])
+    assert result.exit_code == 1
+    assert "failed" in result.output.lower()
+    assert "non-finite or nonnumeric evidence value" in result.output.lower()
+    assert not destination.exists()
+
+
 def test_brief_review_json_reports_structured_complete_coverage_offline(tmp_path):
     target = _saved_mock_brief(tmp_path)
     before = target.read_bytes()
