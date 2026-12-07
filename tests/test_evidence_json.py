@@ -41,6 +41,18 @@ def test_json_allows_same_key_in_separate_objects():
     assert load_evidence_json(b'[{"value":10},{"value":90}]') == [{"value": 10}, {"value": 90}]
 
 
+@pytest.mark.parametrize("literal", [b"NaN", b"Infinity", b"-Infinity", b"1e9999", b"-1e9999"])
+def test_json_rejects_nonfinite_numbers_in_unconsumed_metadata(literal):
+    with pytest.raises(ValueError, match="Invalid JSON numeric constant|Non-finite"):
+        load_evidence_json(b'{"metadata":{"value":' + literal + b'}}')
+
+
+def test_json_preserves_finite_floats_and_numeric_strings():
+    assert load_evidence_json(b'[1.25, -2e3, 5e-324, "NaN", "1e9999"]') == [
+        1.25, -2000.0, 5e-324, "NaN", "1e9999",
+    ]
+
+
 def test_json_decoder_recursion_is_normalized(monkeypatch):
     def fail(*args, **kwargs):
         raise RecursionError("decoder recursion limit")

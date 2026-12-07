@@ -7,7 +7,7 @@ import re
 from datetime import datetime
 
 from mcp_trendpulse.brief_audit import _csv_safe
-from mcp_trendpulse.brief_review import _invalid_constant, _markdown_safe
+from mcp_trendpulse.brief_review import _markdown_safe
 from mcp_trendpulse.evidence_json import load_evidence_json
 from mcp_trendpulse.rss_evidence_validation import (
     RSS_PUBLISHER_MAX_LENGTH, RSS_TITLE_MAX_LENGTH, RSS_URL_MAX_LENGTH, is_valid_rss_text,
@@ -90,7 +90,7 @@ def review_saved_rss_headlines(raw, *, output_format="markdown", contains=None,
     if len(raw) > MAX_RSS_EVIDENCE_BYTES:
         raise ValueError("Saved RSS evidence exceeds 1 MiB")
     try:
-        payload = load_evidence_json(raw, encoding="utf-8-sig", parse_constant=_invalid_constant)
+        payload = load_evidence_json(raw, encoding="utf-8-sig")
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError("Saved RSS evidence is not UTF-8 JSON") from exc
     if not isinstance(payload, dict) or type(payload.get("schema_version")) is not int or payload["schema_version"] != 1:
