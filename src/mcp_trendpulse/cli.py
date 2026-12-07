@@ -1602,6 +1602,7 @@ def intelligence_signal_schema(output_format):
               default="text", show_default=True)
 def intelligence_phrase_hypotheses(input_file, output_format):
     """M12: multilingual source-preserving phrase and intent heuristics, offline."""
+    from mcp_trendpulse.evidence_json import load_evidence_json
     from mcp_trendpulse.intelligence_phrases import (
         MAX_INPUT_BYTES, extract_phrase_hypotheses, format_phrase_hypotheses,
     )
@@ -1611,7 +1612,7 @@ def intelligence_phrase_hypotheses(input_file, output_format):
             data = file.read(MAX_INPUT_BYTES + 1)
         if len(data) > MAX_INPUT_BYTES:
             raise ValueError("Input exceeds the bounded local JSON size")
-        payload = json.loads(data.decode("utf-8"))
+        payload = load_evidence_json(data)
         report = extract_phrase_hypotheses(payload)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError,
             json.JSONDecodeError):
@@ -1636,12 +1637,15 @@ def intelligence_phrase_hypotheses(input_file, output_format):
               default="text", show_default=True)
 def intelligence_cluster_keywords(input_file, threshold, output_format):
     """Lexically cluster up to 200 existing sourced keyword signals offline."""
+    from mcp_trendpulse.evidence_json import load_evidence_json
     from mcp_trendpulse.intelligence_keywords import cluster_keyword_signals
 
     try:
-        if input_file.stat().st_size > 128 * 1024:
+        with input_file.open("rb") as handle:
+            raw = handle.read(128 * 1024 + 1)
+        if len(raw) > 128 * 1024:
             raise ValueError("Input JSON cannot exceed 128 KiB")
-        payload = json.loads(input_file.read_text(encoding="utf-8"))
+        payload = load_evidence_json(raw)
         if isinstance(payload, dict) and payload.get("mode") == (
             "google_trending_now_public_rss_source_attributed"
         ):
@@ -1996,6 +2000,7 @@ def intelligence_stackexchange_questions(tag, term, days, limit, execute, output
               type=click.Choice(["text", "json"]))
 def intelligence_lifecycle(input_file, output_format):
     """M13: offline aligned-source history, conservative lifecycle heuristics."""
+    from mcp_trendpulse.evidence_json import load_evidence_json
     from mcp_trendpulse.intelligence_lifecycle import (
         MAX_INPUT_BYTES, analyze_lifecycle, format_lifecycle_report,
     )
@@ -2005,7 +2010,7 @@ def intelligence_lifecycle(input_file, output_format):
             raw = handle.read(MAX_INPUT_BYTES + 1)
         if len(raw) > MAX_INPUT_BYTES:
             raise ValueError("Input exceeds bounded file size")
-        report = analyze_lifecycle(json.loads(raw.decode("utf-8")))
+        report = analyze_lifecycle(load_evidence_json(raw))
     except (OSError, UnicodeError, ValueError, KeyError, TypeError,
             json.JSONDecodeError):
         raise click.ClickException(
@@ -2027,6 +2032,7 @@ def intelligence_lifecycle(input_file, output_format):
               show_default=True)
 def intelligence_research_report(input_file, output_format):
     """M14: read-only cross-source research, no live provider or demand score."""
+    from mcp_trendpulse.evidence_json import load_evidence_json
     from mcp_trendpulse.intelligence_research import (
         MAX_INPUT_BYTES, format_public_research, synthesize_public_research,
     )
@@ -2036,7 +2042,7 @@ def intelligence_research_report(input_file, output_format):
             raw = source.read(MAX_INPUT_BYTES + 1)
         if len(raw) > MAX_INPUT_BYTES:
             raise ValueError("M14 input exceeds allowed size")
-        report = synthesize_public_research(json.loads(raw.decode("utf-8")))
+        report = synthesize_public_research(load_evidence_json(raw))
     except (OSError, UnicodeError, ValueError, TypeError, KeyError,
             OverflowError, json.JSONDecodeError):
         # Never echo source tokens, file content or potentially private paths.
