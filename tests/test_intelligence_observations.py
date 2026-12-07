@@ -90,6 +90,35 @@ def test_company_names_never_override_nonmatching_official_identifiers(num, auth
     assert match["name_only_matches_promoted"] == 0
 
 
+@pytest.mark.parametrize("authority", [[], {"id": "RA000585"}, ["RA000585"], None, 585])
+@pytest.mark.parametrize("field", ["registeredAt", "registrationAuthority"])
+def test_malformed_registration_authority_keeps_lei_without_registry_join(authority, field):
+    malformed = lei(authority=authority)
+    entity = malformed["attributes"]["entity"]
+    entity[field] = entity.pop("registeredAt")
+    valid = lei()
+    valid["id"] = "529900EXAMPLE1234568"
+    result = review([
+        observed("companies_house", [company()]),
+        observed("gleif", [malformed, valid]),
+        observed("openalex", [research()]),
+    ])
+    assert result["records_reviewed"] == 4
+    assert [row["lei"] for row in result["exact_registry_matches"]] == [valid["id"]]
+    row = next(row for row in result["sample_records"] if row["id"] == malformed["id"])
+    assert row["registration_authority"] == ""
+    assert row["company_number"] == ""
+
+
+@pytest.mark.parametrize("value", [[], {}, ["gleif"], {"value": "observed"}])
+@pytest.mark.parametrize("field,message", [("source", "Unsupported source"), ("status", "Unknown source response status")])
+def test_malformed_snapshot_discriminators_raise_validation_error(field, message, value):
+    snapshot = observed("gleif", [lei()])
+    snapshot[field] = value
+    with pytest.raises(ValueError, match=message):
+        review([snapshot])
+
+
 def test_names_differ_but_exact_registry_identifiers_require_review():
     result = review([
         observed("companies_house", [company(name="EXAMPLE LTD")]),

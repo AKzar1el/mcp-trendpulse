@@ -167,15 +167,18 @@ def _entry(source: str, raw: dict[str, Any], asof: date) -> dict[str, Any] | Non
         if reg is None:
             reg = ent.get("registrationAuthority")
         authority = reg.get("id") if isinstance(reg, dict) else ""
+        # A malformed optional identifier must not discard the entire source batch.
+        if not isinstance(authority, str) or authority not in UK_COMPANIES_HOUSE_RA:
+            authority = ""
         registered = _text(ent.get("registeredAs"), 24).upper()
         company_number = (
-            registered if authority in UK_COMPANIES_HOUSE_RA
+            registered if authority
             and COMPANY_NUMBER.fullmatch(registered) else ""
         )
         result.update({
             "id": lei, "legal_name": _text(name.get("name")) if isinstance(name, dict) else "",
             "lei": lei, "company_number": company_number,
-            "registration_authority": authority if authority in UK_COMPANIES_HOUSE_RA else "",
+            "registration_authority": authority,
             "reference": "https://api.gleif.org/api/v1/lei-records/" + lei,
             "event_date": None, "date_semantics": "registry_identity_not_trend",
         })
@@ -361,13 +364,13 @@ def observe_source_snapshots(
         if not isinstance(row, dict):
             raise ValueError("Each snapshot must be an object")
         source = row.get("source")
-        if source not in ALLOWED:
+        if not isinstance(source, str) or source not in ALLOWED:
             raise ValueError("Unsupported source; only nine validated observation adapters accepted")
         if source in source_unique:
             raise ValueError("Only one source response per observation batch")
         source_unique.add(source)
         status = row.get("status")
-        if status not in {"observed", "unavailable", "invalid_source_shape", "rate_limited"}:
+        if not isinstance(status, str) or status not in {"observed", "unavailable", "invalid_source_shape", "rate_limited"}:
             raise ValueError("Unknown source response status")
         report: dict[str, Any] = {
             "source": source, "kind": SOURCE_KIND[source], "status": status,
