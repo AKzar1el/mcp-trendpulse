@@ -2567,6 +2567,26 @@ def test_brief_review_missing_primary_observation_exits_with_review_required(tmp
     assert "US: 1/2" in result.output and "NEEDS HUMAN REVIEW" in result.output
 
 
+@pytest.mark.parametrize("output_format", ["json", "markdown", "csv", "checklist", "text"])
+def test_brief_review_rejects_unpaired_surrogates_without_creating_report(tmp_path, output_format):
+    evidence = _saved_mock_brief(tmp_path)
+    data = json.loads(evidence.read_text(encoding="utf-8"))
+    for market in data["markets"]:
+        market["keywords"][0]["keyword"] = "Malformed" + chr(0xD800)
+    data["markets"][0]["keywords"][0]["latest_index"] = None
+    data["markets"][0]["keywords"][0]["latest_observation"] = None
+    evidence.write_text(json.dumps(data), encoding="utf-8")
+    destination = tmp_path / "report.txt"
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("provider called")):
+        result = CliRunner().invoke(cli_module.cli, [
+            "brief-review", "--evidence", str(evidence), "--format", output_format,
+            "--output-file", str(destination),
+        ])
+    assert result.exit_code == 1
+    assert "Demand Brief review failed: Invalid Unicode surrogate" in result.output
+    assert not destination.exists()
+
+
 def test_brief_review_checklist_names_missing_primary_keywords_offline(tmp_path):
     target = _saved_mock_brief(tmp_path)
     saved = json.loads(target.read_text(encoding="utf-8"))
@@ -2705,6 +2725,30 @@ def test_saved_brief_rejects_excessive_json_nesting_without_partial_output(tmp_p
     assert result.exit_code == 1
     assert "nesting" in result.output.lower()
     assert "failed" in result.output.lower()
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("command", ["brief-review", "brief-compare", "brief-audit"])
+@pytest.mark.parametrize("field", ["latest_index", "growth_3m_pct", "growth_1y_pct"])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_saved_brief_rejects_numeric_overflow_without_partial_output(tmp_path, command, field, sign):
+    good = _saved_mock_brief(tmp_path)
+    data = json.loads(good.read_text(encoding="utf-8"))
+    data["markets"][0]["keywords"][0][field] = sign * 10**400
+    malformed = tmp_path / "overflow.json"
+    malformed.write_text(json.dumps(data), encoding="utf-8")
+    destination = tmp_path / "report.json"
+    if command == "brief-review":
+        args = [command, "--evidence", str(malformed)]
+    elif command == "brief-compare":
+        args = [command, "--before", str(good), "--after", str(malformed)]
+    else:
+        args = [command, "--evidence", str(good), "--evidence", str(malformed)]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [*args, "--format", "json", "--output-file", str(destination)])
+    assert result.exit_code == 1
+    assert "failed" in result.output.lower()
+    assert "non-finite or nonnumeric evidence value" in result.output.lower()
     assert not destination.exists()
 
 

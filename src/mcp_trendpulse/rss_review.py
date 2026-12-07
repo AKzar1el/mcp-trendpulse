@@ -3,10 +3,11 @@
 import csv
 import io
 import json
+import re
 from datetime import datetime
 
 from mcp_trendpulse.brief_audit import _csv_safe
-from mcp_trendpulse.brief_review import _invalid_constant, _markdown_safe, _unique_keys
+from mcp_trendpulse.brief_review import _markdown_safe
 from mcp_trendpulse.evidence_json import load_evidence_json
 from mcp_trendpulse.rss_evidence_validation import (
     RSS_PUBLISHER_MAX_LENGTH, RSS_TITLE_MAX_LENGTH, RSS_URL_MAX_LENGTH, is_valid_rss_text,
@@ -15,6 +16,11 @@ from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
 
 MAX_RSS_EVIDENCE_BYTES = 1024 * 1024
 MAX_RSS_HEADLINES = 100
+_PUBLICATION_DATE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    r"(?:[T ](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?"
+    r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?)?"
+)
 
 
 def _text(value, field, *, max_length, optional=False):
@@ -29,6 +35,9 @@ def _date(value):
     if value is None or value == "":
         return None
     value = _text(value, "publish_date", max_length=64)
+    # fromisoformat alone accepts arbitrary separators and normalizes invalid offsets.
+    if _PUBLICATION_DATE.fullmatch(value) is None:
+        raise ValueError("Invalid saved RSS headline publish_date")
     try:
         datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
@@ -81,8 +90,7 @@ def review_saved_rss_headlines(raw, *, output_format="markdown", contains=None,
     if len(raw) > MAX_RSS_EVIDENCE_BYTES:
         raise ValueError("Saved RSS evidence exceeds 1 MiB")
     try:
-        payload = load_evidence_json(raw, encoding="utf-8-sig", object_pairs_hook=_unique_keys,
-                                     parse_constant=_invalid_constant)
+        payload = load_evidence_json(raw, encoding="utf-8-sig")
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError("Saved RSS evidence is not UTF-8 JSON") from exc
     if not isinstance(payload, dict) or type(payload.get("schema_version")) is not int or payload["schema_version"] != 1:

@@ -60,6 +60,19 @@ def test_rss_compare_empty_newer_is_not_article_disappearance(tmp_path):
     assert "feed window" in " ".join(report["caveats"]).lower()
 
 
+@pytest.mark.parametrize("invalid_capture", ["older", "newer"])
+def test_rss_compare_rejects_malformed_date_even_outside_filter(tmp_path, invalid_capture):
+    valid = _capture(_item("Matching topic", "a"))
+    malformed = _capture(_item("Unrelated", "b", publish_date="2026-11-19T10:00:00+00:99"))
+    older, newer = (malformed, valid) if invalid_capture == "older" else (valid, malformed)
+    destination = tmp_path / "report.json"
+    result = _compare(tmp_path, older, newer, "--contains", "Matching", "--format", "json",
+                      "--output-file", str(destination))
+    assert result.exit_code == 1, result.output
+    assert "Invalid saved RSS headline publish_date" in result.output
+    assert not destination.exists()
+
+
 def test_rss_compare_publisher_breakdown_selected_union(tmp_path):
     older = _capture(_item("AI before", "a", publisher=" Example "),
                      _item("Other before", "b", publisher="example"),

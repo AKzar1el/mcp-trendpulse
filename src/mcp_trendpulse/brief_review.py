@@ -20,19 +20,6 @@ def _markdown_safe(value):
     return re.sub(r"([\\`*_{}\[\]()#+.!|~>-])", r"\\\1", text)
 
 
-def _unique_keys(pairs):
-    data = {}
-    for key, value in pairs:
-        if key in data:
-            raise ValueError("Duplicate JSON key")
-        data[key] = value
-    return data
-
-
-def _invalid_constant(value):
-    raise ValueError(f"Invalid JSON numeric constant: {value}")
-
-
 def _date_label(value):
     if value is None:
         return "n/a"
@@ -48,7 +35,14 @@ def _date_label(value):
 def _is_number(value, *, interest=False):
     if value is None:
         return False
-    if type(value) not in (int, float) or not math.isfinite(value):
+    if type(value) not in (int, float):
+        raise ValueError("Non-finite or nonnumeric evidence value")
+    try:
+        finite = math.isfinite(value)
+    except OverflowError as exc:
+        # JSON integers can exceed the finite floating-point range.
+        raise ValueError("Non-finite or nonnumeric evidence value") from exc
+    if not finite:
         raise ValueError("Non-finite or nonnumeric evidence value")
     if interest and not 0 <= value <= 100:
         raise ValueError("Out-of-range relative-interest index")
@@ -93,8 +87,7 @@ def review_saved_brief(raw, *, output_format="text", as_of=None, max_age_days=No
     if len(raw) > MAX_EVIDENCE_BYTES:
         raise ValueError("Demand Brief evidence exceeds 1 MiB")
     try:
-        evidence = load_evidence_json(raw, encoding="utf-8-sig", object_pairs_hook=_unique_keys,
-                                      parse_constant=_invalid_constant)
+        evidence = load_evidence_json(raw, encoding="utf-8-sig")
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError("Demand Brief evidence is not valid UTF-8 JSON") from exc
     if not isinstance(evidence, dict) or type(evidence.get("schema_version")) is not int or evidence["schema_version"] != 1:
