@@ -138,7 +138,7 @@ def test_rss_review_rejects_unpaired_unicode_surrogates_before_export(
     capture = _capture([_headline(**{field: chr(codepoint)})])
     result = _run(tmp_path, capture, "--format", output_format)
     assert result.exit_code == 1
-    assert "RSS headline review failed: Invalid saved RSS headline" in result.output
+    assert "RSS headline review failed: Invalid Unicode surrogate in evidence JSON" in result.output
 
 
 @pytest.mark.parametrize("field", ["title", "publisher"])

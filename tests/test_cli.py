@@ -2567,6 +2567,26 @@ def test_brief_review_missing_primary_observation_exits_with_review_required(tmp
     assert "US: 1/2" in result.output and "NEEDS HUMAN REVIEW" in result.output
 
 
+@pytest.mark.parametrize("output_format", ["json", "markdown", "csv", "checklist", "text"])
+def test_brief_review_rejects_unpaired_surrogates_without_creating_report(tmp_path, output_format):
+    evidence = _saved_mock_brief(tmp_path)
+    data = json.loads(evidence.read_text(encoding="utf-8"))
+    for market in data["markets"]:
+        market["keywords"][0]["keyword"] = "Malformed" + chr(0xD800)
+    data["markets"][0]["keywords"][0]["latest_index"] = None
+    data["markets"][0]["keywords"][0]["latest_observation"] = None
+    evidence.write_text(json.dumps(data), encoding="utf-8")
+    destination = tmp_path / "report.txt"
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("provider called")):
+        result = CliRunner().invoke(cli_module.cli, [
+            "brief-review", "--evidence", str(evidence), "--format", output_format,
+            "--output-file", str(destination),
+        ])
+    assert result.exit_code == 1
+    assert "Demand Brief review failed: Invalid Unicode surrogate" in result.output
+    assert not destination.exists()
+
+
 def test_brief_review_checklist_names_missing_primary_keywords_offline(tmp_path):
     target = _saved_mock_brief(tmp_path)
     saved = json.loads(target.read_text(encoding="utf-8"))

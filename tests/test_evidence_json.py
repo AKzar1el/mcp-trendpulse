@@ -53,6 +53,23 @@ def test_json_preserves_finite_floats_and_numeric_strings():
     ]
 
 
+@pytest.mark.parametrize("payload", [
+    b'"\\ud800"',
+    b'{"metadata":["\\udfff"]}',
+    b'{"metadata":{"\\ud800":"value"}}',
+    b'["\\udc00\\ud800"]',
+])
+def test_json_rejects_unpaired_surrogates_everywhere(payload):
+    with pytest.raises(ValueError, match="Invalid Unicode surrogate"):
+        load_evidence_json(payload)
+
+
+def test_json_preserves_valid_unicode_pairs_and_literal_escape_text():
+    expected = {chr(0x1F600): [chr(0x1F680), r"\ud800", chr(0x0161)]}
+    for ensure_ascii in (True, False):
+        assert load_evidence_json(json.dumps(expected, ensure_ascii=ensure_ascii).encode()) == expected
+
+
 def test_json_decoder_recursion_is_normalized(monkeypatch):
     def fail(*args, **kwargs):
         raise RecursionError("decoder recursion limit")
