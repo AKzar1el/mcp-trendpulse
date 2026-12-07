@@ -21,6 +21,11 @@ COMPANY_NUMBER = re.compile(r"[A-Z0-9]{8}")
 LEI = re.compile(r"[A-Z0-9]{20}")
 OPENALEX_WORK = re.compile(r"https://openalex\.org/(W[0-9]{4,15})")
 SAFE_RECORD = re.compile(r"[A-Za-z0-9._:-]{1,100}")
+SOURCE_DATE = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2})"
+    r"(?:[T ](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?)?"
+    r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?"
+)
 ALLOWED = {
     "companies_house", "gleif", "openalex", "usaspending", "ted",
     "github_issues", "cordis", "cfpb", "greenhouse",
@@ -45,17 +50,22 @@ def _registry_identifier(value: Any, pattern: re.Pattern[str]) -> str:
     return normalized if pattern.fullmatch(normalized) else ""
 
 
-def _date(value: Any, asof: date) -> str | None:
-    if not isinstance(value, str):
+def _published_day(value: Any) -> date | None:
+    """Validate the entire source date while preserving its published local day."""
+    if not isinstance(value, str) or len(value) > 48:
         return None
-    day_string = value[:10]
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day_string) is None:
+    match = SOURCE_DATE.fullmatch(value)
+    if match is None:
         return None
     try:
-        when = date.fromisoformat(day_string)
+        return date.fromisoformat(match.group(1))
     except ValueError:
         return None
-    return when.isoformat() if when <= asof else None
+
+
+def _date(value: Any, asof: date) -> str | None:
+    when = _published_day(value)
+    return when.isoformat() if when is not None and when <= asof else None
 
 
 def _key(value: Any) -> str:
@@ -116,11 +126,9 @@ def _ted_dates(value: Any) -> list[str]:
     rows = value if isinstance(value, list) else [value]
     valid = []
     for entry in rows[:20]:
-        if isinstance(entry, str) and re.match(r"^\d{4}-\d{2}-\d{2}", entry):
-            try:
-                day = date.fromisoformat(entry[:10]).isoformat()
-            except ValueError:
-                continue
+        published = _published_day(entry)
+        if published is not None:
+            day = published.isoformat()
             if day not in valid:
                 valid.append(day)
     return sorted(valid)
