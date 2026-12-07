@@ -12,7 +12,7 @@ import pytest
 from click.testing import CliRunner
 
 from mcp_trendpulse.cli import cli
-from mcp_trendpulse.trend_watch import WatchStore, parse_evidence
+from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES, WatchStore, parse_evidence
 
 
 def evidence(keyword, market, scores, *, partial_last=False):
@@ -24,6 +24,46 @@ def evidence(keyword, market, scores, *, partial_last=False):
     if partial_last:
         points[-1]["isPartial"] = True
     return json.dumps({"keyword": keyword, "market": market, "points": points}).encode()
+
+
+@pytest.mark.parametrize("command", ["evaluate", "preview-all", "backtest"])
+@pytest.mark.parametrize("extra_bytes", [0, 1])
+def test_watch_cli_bounds_evidence_read_even_if_file_grows(tmp_path, monkeypatch, command, extra_bytes):
+    monkeypatch.setenv("TRENDPULSE_WATCH_DIR", str(tmp_path))
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    payload = evidence(rule.keyword, rule.market, [10, 10, 40, 60])
+    path = tmp_path / "growing.json"
+    path.write_bytes(payload)
+    # Simulate a stream that grows after the filesystem size was checked.
+    contents = payload.ljust(MAX_EVIDENCE_BYTES + extra_bytes, b" ")
+    original_open = Path.open
+    reads = []
+
+    class EvidenceReader(io.BytesIO):
+        def read(self, size=-1):
+            reads.append(size)
+            return super().read(size)
+
+    def open_file(file_path, *args, **kwargs):
+        if file_path == path:
+            return EvidenceReader(contents)
+        return original_open(file_path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_file)
+    args = ["watch", command, "--evidence", str(path)]
+    if command != "preview-all":
+        args.extend(["--id", rule.id])
+    if command == "evaluate":
+        args.append("--dry-run")
+    result = CliRunner().invoke(cli, args)
+
+    assert reads == [MAX_EVIDENCE_BYTES + 1]
+    if extra_bytes:
+        assert result.exit_code != 0 and "256 KiB" in result.output
+    else:
+        assert result.exit_code == 0, result.output
+    assert store.get(rule.id).last_alert_date is None
 
 
 def test_rule_evaluation_trigger_then_duplicate_and_cooldown(tmp_path):
