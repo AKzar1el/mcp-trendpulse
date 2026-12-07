@@ -1,6 +1,7 @@
 """Validate JSON structure before consuming caller-supplied offline evidence."""
 
 import json
+import math
 
 MAX_JSON_NESTING = 64
 
@@ -14,8 +15,19 @@ def _unique_keys(pairs):
     return data
 
 
-def load_evidence_json(raw: bytes, *, encoding: str = "utf-8", **kwargs):
-    """Decode size-bounded evidence without silently overwriting object keys."""
+def _invalid_constant(value):
+    raise ValueError(f"Invalid JSON numeric constant: {value}")
+
+
+def _finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite or nonnumeric evidence value")
+    return number
+
+
+def load_evidence_json(raw: bytes, *, encoding: str = "utf-8"):
+    """Decode size-bounded evidence with unique keys and finite JSON numbers."""
     text = raw.decode(encoding)
     depth = 0
     in_string = escaped = False
@@ -38,6 +50,8 @@ def load_evidence_json(raw: bytes, *, encoding: str = "utf-8", **kwargs):
 
     # Keep decoder-specific recursion errors in the normal validation contract.
     try:
-        return json.loads(text, object_pairs_hook=_unique_keys, **kwargs)
+        return json.loads(
+            text, object_pairs_hook=_unique_keys, parse_constant=_invalid_constant, parse_float=_finite_float,
+        )
     except RecursionError as exc:
         raise ValueError("Evidence exceeds supported JSON nesting depth") from exc
