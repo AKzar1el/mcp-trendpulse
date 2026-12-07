@@ -1726,9 +1726,7 @@ def intelligence_explore_evidence(term, country, source_file, timeframe, execute
 
     try:
         if source_file is not None:
-            if source_file.stat().st_size > 128 * 1024:
-                raise ValueError("Source input too large")
-            source_data = json.loads(source_file.read_text(encoding="utf-8"))
+            source_data = _load_bounded_intelligence_file(source_file, 128 * 1024, "Source input too large")
             seed = select_seed(term=term, country=country, source=source_data)
         else:
             seed = select_seed(term=term, country=country)
@@ -2269,6 +2267,17 @@ def intelligence_hunt(topics, sources, lookback_days, execute, record_history,
         click.echo(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
 
+def _load_bounded_intelligence_file(path: Path, max_bytes: int, size_error: str):
+    from mcp_trendpulse.evidence_json import load_evidence_json
+
+    # Bound the read itself rather than trusting a potentially stale file size.
+    with path.open("rb") as handle:
+        raw = handle.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(size_error)
+    return load_evidence_json(raw)
+
+
 @intelligence.command("observe")
 @click.option("--input-json", "input_path", required=True,
               type=click.Path(exists=True, dir_okay=False, path_type=Path))
@@ -2277,9 +2286,7 @@ def intelligence_observe(input_path):
     from mcp_trendpulse.intelligence_observations import observe_source_snapshots
 
     try:
-        if input_path.stat().st_size > 220_000:
-            raise ValueError("Observation batch exceeds 220 KB")
-        request = json.loads(input_path.read_text(encoding="utf-8"))
+        request = _load_bounded_intelligence_file(input_path, 220_000, "Observation batch exceeds 220 KB")
         if not isinstance(request, dict):
             raise ValueError("Observation input must be a JSON object")
         response = observe_source_snapshots(
@@ -2311,9 +2318,7 @@ def intelligence_opportunities_evaluate(input_path):
     from mcp_trendpulse.intelligence_opportunities import evaluate_opportunities
 
     try:
-        if input_path.stat().st_size > 180_000:
-            raise ValueError("Opportunity file exceeds 180 KB")
-        request = json.loads(input_path.read_text(encoding="utf-8"))
+        request = _load_bounded_intelligence_file(input_path, 180_000, "Opportunity file exceeds 180 KB")
         if not isinstance(request, dict):
             raise ValueError("Opportunity file must contain a JSON object")
         response = evaluate_opportunities(
@@ -2336,9 +2341,7 @@ def intelligence_opportunities_backtest(input_path, k):
     from mcp_trendpulse.intelligence_backtest import walk_forward_evaluation
 
     try:
-        if input_path.stat().st_size > 180_000:
-            raise ValueError("Backtest file exceeds 180 KB")
-        samples = json.loads(input_path.read_text(encoding="utf-8"))
+        samples = _load_bounded_intelligence_file(input_path, 180_000, "Backtest file exceeds 180 KB")
         if not isinstance(samples, list):
             raise ValueError("Backtest requires a list of historical examples")
         result = walk_forward_evaluation(samples, k=k)
@@ -2465,9 +2468,9 @@ def intelligence_jobs_analyze(source, company, input_path):
     from mcp_trendpulse.intelligence_jobs import extract_job_pains, normalize_jobs
 
     try:
-        if input_path.stat().st_size > 512 * 1024:
-            raise ValueError("Input exceeds 512 KiB; split into bounded batches")
-        response = json.loads(input_path.read_text(encoding="utf-8"))
+        response = _load_bounded_intelligence_file(
+            input_path, 512 * 1024, "Input exceeds 512 KiB; split into bounded batches",
+        )
         jobs = normalize_jobs(source, company, response)
         result = extract_job_pains(jobs)
     except (UnicodeError, json.JSONDecodeError, OSError, ValueError) as exc:

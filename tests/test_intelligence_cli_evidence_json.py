@@ -61,3 +61,65 @@ def test_cluster_keywords_enforces_exact_byte_limit(tmp_path):
     result = runner.invoke(cli, args)
     assert result.exit_code == 1
     assert "too large" in result.output
+
+
+REMAINING_CASES = [
+    (["explore-evidence", "--format", "json"], "--source-file", 128 * 1024,
+     "intelligence_explore", "select_seed", b'{"status":"observed"}'),
+    (["observe"], "--input-json", 220_000,
+     "intelligence_observations", "observe_source_snapshots", b'{"topic":"AI","snapshots":[]}'),
+    (["opportunities", "evaluate"], "--input-json", 180_000,
+     "intelligence_opportunities", "evaluate_opportunities", b'{"candidates":[],"evidence":[]}'),
+    (["opportunities", "backtest"], "--input-json", 180_000,
+     "intelligence_backtest", "walk_forward_evaluation", b'[]'),
+    (["jobs-analyze", "--source", "greenhouse", "--company", "example"], "--input-json", 512 * 1024,
+     "intelligence_jobs", "normalize_jobs", b'{"jobs":[]}'),
+]
+
+
+@pytest.mark.parametrize("args, option, limit, module, handler, valid", REMAINING_CASES)
+def test_remaining_offline_commands_validate_before_analysis(
+    tmp_path, monkeypatch, args, option, limit, module, handler, valid,
+):
+    from importlib import import_module
+
+    calls = []
+
+    def consume(*args, **kwargs):
+        calls.append(True)
+        return [] if handler == "normalize_jobs" else {}
+
+    monkeypatch.setattr(import_module(f"mcp_trendpulse.{module}"), handler, consume)
+    if handler == "select_seed":
+        async def discover(*args, **kwargs):
+            return {}
+
+        monkeypatch.setattr("mcp_trendpulse.intelligence_explore.discover_explore", discover)
+    if handler == "normalize_jobs":
+        monkeypatch.setattr("mcp_trendpulse.intelligence_jobs.extract_job_pains", lambda jobs: {})
+
+    path = tmp_path / "input.json"
+    command = ["intelligence", *args, option, str(path)]
+    runner = CliRunner()
+    path.write_bytes(valid + b" " * (limit - len(valid)))
+    result = runner.invoke(cli, command)
+    assert result.exit_code == 0, result.output
+    assert calls == [True]
+
+    ambiguous = (b'[{"x":1,"x":2}]' if valid.startswith(b"[")
+                 else b'{"x":1,"x":2,' + valid[1:])
+    invalid_payloads = [
+        ambiguous,
+        b'{"x":NaN}',
+        b'{"x":1e-9999}',
+        b'{"x":"\\ud800"}',
+        b"[" * 2000 + b"0" + b"]" * 2000,
+        valid + b" " * (limit - len(valid) + 1),
+    ]
+    for payload in invalid_payloads:
+        calls.clear()
+        path.write_bytes(payload)
+        result = runner.invoke(cli, command)
+        assert result.exit_code == 1, (payload[:80], result.output)
+        assert result.output.startswith("Error:")
+        assert not calls
