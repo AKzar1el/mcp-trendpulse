@@ -92,6 +92,7 @@ def parse_evidence(payload: bytes, *, keyword: str, market: str) -> list[tuple[d
 
     rows: list[tuple[date, float]] = []
     observed: set[date] = set()
+    last_date: date | None = None
     for item in points:
         if not isinstance(item, dict):
             raise ValueError("Each point must contain an ISO date and normalized value")
@@ -110,12 +111,14 @@ def parse_evidence(payload: bytes, *, keyword: str, market: str) -> list[tuple[d
             raise ValueError("Evidence contains future/duplicate dates or an invalid 0-100 score")
         if "isPartial" in item and not isinstance(item["isPartial"], bool):
             raise ValueError("isPartial must be a boolean")
+        # Validate the original chronology before dropping incomplete observations.
+        if last_date is not None and when < last_date:
+            raise ValueError("Evidence observations must be sorted by date")
+        last_date = when
         observed.add(when)
         if item.get("isPartial", False):
             continue
         rows.append((when, value))
-    if rows != sorted(rows):
-        raise ValueError("Evidence observations must be sorted by date")
     return rows
 
 

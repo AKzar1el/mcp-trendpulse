@@ -764,6 +764,39 @@ def test_partial_rows_are_discarded_and_insufficient_data_not_alerted(tmp_path):
     assert store.get(rule.id).last_alert_date is None
 
 
+@pytest.mark.parametrize("order,partial_indices", [
+    ([4, 0, 1, 2, 3], [4]),
+    ([1, 2, 3, 4, 0], [0]),
+    ([0, 2, 1, 3, 4], [1, 2]),
+    ([4, 3, 2, 1, 0], [0, 1, 2, 3, 4]),
+    ([1, 0, 2, 3, 4], []),
+])
+def test_watch_rejects_unsorted_evidence_even_when_rows_are_partial(tmp_path, order, partial_indices):
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    payload = json.loads(evidence("AI", "US", [10, 10, 40, 60, 80]))
+    for index in partial_indices:
+        payload["points"][index]["isPartial"] = True
+    payload["points"] = [payload["points"][index] for index in order]
+    encoded = json.dumps(payload).encode()
+
+    for evaluate in (store.preview, store.evaluate_and_record, store.backtest):
+        with pytest.raises(ValueError, match="sorted by date"):
+            evaluate(rule.id, encoded)
+    assert store.get(rule.id).last_alert_date is None
+
+
+def test_watch_accepts_chronological_partial_rows_without_using_their_scores():
+    payload = json.loads(evidence("AI", "US", [10, 99, 20, 98, 30]))
+    for index in (1, 3):
+        payload["points"][index]["isPartial"] = True
+    rows = parse_evidence(json.dumps(payload).encode(), keyword="AI", market="US")
+    assert rows == [
+        (date.fromisoformat(payload["points"][index]["date"]), score)
+        for index, score in ((0, 10), (2, 20), (4, 30))
+    ]
+
+
 def test_below_threshold_does_not_consume_alert(tmp_path):
     store = WatchStore(tmp_path)
     rule = store.create(keyword="test", market="US", window=2, growth_pct=80)
