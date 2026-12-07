@@ -314,6 +314,33 @@ def test_watch_preview_invalid_evidence_preserves_alert_history(tmp_path):
 
 
 @pytest.mark.parametrize("command", ["evaluate", "backtest", "preview-all"])
+@pytest.mark.parametrize("original,replacement", [
+    (b'"market": "US"', b'"market": "GB", "market": "US"'),
+    (b'"value": 10', b'"value": 100, "value": 10'),
+    (b'"value": 10', b'"isPartial": true, "isPartial": false, "value": 10'),
+])
+def test_watch_rejects_duplicate_json_keys_without_state_changes(tmp_path, monkeypatch, command, original, replacement):
+    monkeypatch.setenv("TRENDPULSE_WATCH_DIR", str(tmp_path))
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    payload = evidence("AI", "US", [10, 10, 50, 60]).replace(original, replacement, 1)
+    assert replacement in payload
+    path = tmp_path / "ambiguous.json"
+    path.write_bytes(payload)
+    args = ["watch", command, "--evidence", str(path)]
+    if command != "preview-all":
+        args.extend(["--id", rule.id])
+    destination = tmp_path / "report.json"
+    if command != "evaluate":
+        args.extend(["--output-file", str(destination)])
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 1, result.output
+    assert "Duplicate JSON key" in result.output
+    assert not destination.exists()
+    assert store.get(rule.id) == rule
+
+
+@pytest.mark.parametrize("command", ["evaluate", "backtest", "preview-all"])
 def test_watch_rejects_excessive_json_nesting_without_state_changes(tmp_path, monkeypatch, command):
     monkeypatch.setenv("TRENDPULSE_WATCH_DIR", str(tmp_path))
     store = WatchStore(tmp_path)
