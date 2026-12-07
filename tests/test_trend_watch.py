@@ -751,6 +751,24 @@ def test_watch_rejects_underflowed_nonzero_values_without_recording(tmp_path, li
     assert store.get(rule.id).last_alert_date is None
 
 
+@pytest.mark.parametrize("score", ["-1e-9999", "1e-9999", "80", "8_0", True, None, [], {}])
+@pytest.mark.parametrize("partial_last", [False, True])
+def test_watch_requires_json_number_scores_without_recording(tmp_path, score, partial_last):
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    payload = evidence(rule.keyword, rule.market, [10, 10, 80, score], partial_last=partial_last)
+
+    for evaluate in (store.preview, store.evaluate_and_record, store.backtest):
+        with pytest.raises(ValueError, match="valid date and interest value"):
+            evaluate(rule.id, payload)
+    assert store.get(rule.id).last_alert_date is None
+
+
+def test_watch_accepts_numeric_score_boundaries_and_fractions():
+    rows = parse_evidence(evidence("AI", "US", [0, 12.5, 100]), keyword="AI", market="US")
+    assert [score for _, score in rows] == [0.0, 12.5, 100.0]
+
+
 @pytest.mark.parametrize("baseline", [1e-310, 5e-324])
 def test_positive_baseline_overflow_abstains_without_recording(tmp_path, baseline):
     store = WatchStore(tmp_path)

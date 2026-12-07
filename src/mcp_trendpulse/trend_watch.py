@@ -102,8 +102,8 @@ def parse_evidence(payload: bytes, *, keyword: str, market: str) -> list[tuple[d
                 raise ValueError("Evidence date must be YYYY-MM-DD")
             when = date.fromisoformat(raw_date)
             raw = item["value"]
-            if isinstance(raw, bool):
-                raise ValueError("Interest must be numeric")
+            if type(raw) not in (int, float):
+                raise ValueError("Interest must be a JSON number")
             value = float(raw)
         except (KeyError, TypeError, ValueError, OverflowError) as exc:
             raise ValueError("Each point must contain a valid date and interest value") from exc
