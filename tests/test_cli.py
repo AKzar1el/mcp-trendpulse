@@ -3517,3 +3517,43 @@ def test_brief_audit_writes_utf8_new_file_and_refuses_overwrite(tmp_path):
     again = CliRunner().invoke(cli_module.cli, args)
     assert again.exit_code == 1
     assert len(json.loads(output.read_text(encoding="utf-8"))["files"]) == 2
+
+
+def test_brief_audit_rejects_hardlinked_duplicate(tmp_path):
+    good = _saved_mock_brief(tmp_path)
+    alias = tmp_path / "hardlink.json"
+    try:
+        alias.hardlink_to(good)
+    except (OSError, NotImplementedError):
+        pytest.skip("filesystem does not support hard links")
+    output = tmp_path / "audit.json"
+    result = CliRunner().invoke(cli_module.cli, [
+        "brief-audit", "--evidence", str(good), "--evidence", str(alias),
+        "--format", "json", "--output-file", str(output),
+    ])
+    assert result.exit_code == 1, result.output
+    assert "Duplicate evidence file" in result.output
+    assert not output.exists()
+
+
+def test_brief_audit_accepts_distinct_case_sensitive_paths(tmp_path):
+    good = _saved_mock_brief(tmp_path)
+    first = tmp_path / "Capture.json"
+    second = tmp_path / "capture.json"
+    first.write_bytes(good.read_bytes())
+    if second.exists():
+        pytest.skip("filesystem is case-insensitive")
+    second.write_bytes(good.read_bytes())
+    result = CliRunner().invoke(cli_module.cli, [
+        "brief-audit", "--evidence", str(first), "--evidence", str(second), "--format", "json",
+    ])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["summary"]["files"] == 2
+
+
+def test_brief_audit_rejects_nonregular_evidence_before_open(tmp_path):
+    from mcp_trendpulse.brief_audit import audit_saved_briefs
+
+    with patch.object(Path, "open", side_effect=AssertionError("nonregular evidence opened")):
+        with pytest.raises(ValueError, match="Evidence must be a regular file"):
+            audit_saved_briefs([tmp_path])
