@@ -2151,13 +2151,19 @@ def intelligence_discover(lookback_days, limit, ted_date_slices, measure_trends,
             raise ValueError("--keyword-evidence-file requires --idea-map")
         parsed_keyword_evidence = None
         if keyword_evidence_file is not None:
+            from mcp_trendpulse.evidence_json import load_evidence_json
             from mcp_trendpulse.intelligence_idea_map import MAX_EVIDENCE_BYTES
 
             if keyword_evidence_file.stat().st_size > MAX_EVIDENCE_BYTES:
                 raise ValueError("Keyword evidence exceeds 64 KiB")
-            parsed_keyword_evidence = json.loads(
-                keyword_evidence_file.read_text(encoding="utf-8")
-            )
+            # Bound the read even when the file grows after the size check.
+            with keyword_evidence_file.open("rb") as handle:
+                payload = handle.read(MAX_EVIDENCE_BYTES + 1)
+            if len(payload) > MAX_EVIDENCE_BYTES:
+                raise ValueError("Keyword evidence exceeds 64 KiB")
+            parsed_keyword_evidence = load_evidence_json(payload)
+            if not isinstance(parsed_keyword_evidence, dict):
+                raise ValueError("Keyword evidence must be an object")
         response = discover_current(
             lookback_days=lookback_days, limit=limit, execute=execute,
             ted_date_slices=int(ted_date_slices), measure_trends=measure_trends,
