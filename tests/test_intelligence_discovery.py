@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -235,15 +235,17 @@ def test_unbounded_lookback_refused(days):
 
 
 def test_openalex_seedless_plan_has_freshness_filter_not_paid_sync():
-    now = date.today()
-    cutoff = now - timedelta(days=29)
+    before = datetime.now(timezone.utc).date()
     plan = plan_source("openalex", discover=True,
                        lookback_days=30, limit=12, env={})
+    after = datetime.now(timezone.utc).date()
     query = parse_qs(urlsplit(plan.url).query)
     assert "search" not in query
-    assert query["filter"] == [
-        f"from_publication_date:{cutoff.isoformat()},"
-        f"to_publication_date:{now.isoformat()}"
+    # OpenAlex uses UTC; tolerate a UTC midnight crossed during planning.
+    assert query["filter"] in [
+        [f"from_publication_date:{(day - timedelta(days=29)).isoformat()},"
+         f"to_publication_date:{day.isoformat()}"]
+        for day in {before, after}
     ]
     assert query["sort"] == ["publication_date:desc"]
     assert "primary_topic" in query["select"][0]

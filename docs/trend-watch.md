@@ -182,9 +182,11 @@ this one file. It never polls a provider, records an alert, or sends a message.
 The evaluator compares average interest across the latest `window` complete
 points with the preceding `window` points. It only triggers if the relative
 growth and minimum current interest meet your thresholds. An entirely zero
-baseline produces `zero_baseline`, **not** an infinite-growth alert. Repeating
-the same evidence cannot trigger again; the configured cooldown also prevents
-rapid retriggers on newer observations. SQLite transactions make alert
+baseline produces `zero_baseline`, **not** an infinite-growth alert. A positive
+baseline so small that the percentage overflows produces `nonfinite_growth`,
+with null growth and no alert or cooldown change. Repeating the same evidence
+cannot trigger again; the configured cooldown also prevents rapid retriggers
+on newer observations. SQLite transactions make alert
 recording safe when multiple local agents evaluate the same rule concurrently.
 
 The decision is labeled *user-supplied, not independently verified*. It may

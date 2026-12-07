@@ -506,3 +506,45 @@ async def test_community_trend_mcp_schemas_expose_shared_limit():
         limits = tools[name].inputSchema["properties"]["limit"]
         assert limits["minimum"] == 1
         assert limits["maximum"] == GOOGLE_TRENDS_MAX_RESULTS
+
+
+@pytest.mark.parametrize("tool,arguments", [
+    ("get_ranked_trends", {"limit": 1}),
+    ("get_top_trends", {"limit": 1}),
+    ("get_trending_terms", {"full_data": True}),
+])
+async def test_mcp_trend_news_omits_malformed_optional_metadata(monkeypatch, tool, arguments):
+    malformed = SimpleNamespace(
+        title="Useful headline", url="https://example.com/first",
+        source=42, snippet={"unexpected": "object"}, time=[123], picture=None,
+    )
+    boolean_time = SimpleNamespace(
+        title="Second headline", url="https://example.com/second",
+        source="News &amp; Media", snippet="A &amp; B", time=True, picture=None,
+    )
+    valid = SimpleNamespace(
+        title="Third headline", url="https://example.com/third",
+        source="Publisher", snippet="Summary", time=1783389100, picture=None,
+    )
+    trend = SimpleNamespace(
+        keyword="useful trend", volume="500+", volume_growth_pct=25,
+        started_timestamp=[1783389000], started=1783389000,
+        link=None, picture=None, trend_keywords=[], news=[malformed, boolean_time, valid],
+    )
+    monkeypatch.setattr(news, "_call_trends_async", AsyncMock(return_value=[trend]))
+
+    async with Client(server.mcp) as client:
+        response = await client.call_tool(tool, arguments)
+
+    articles = response.structured_content["result"][0]["news"]
+    assert articles == [
+        {"title": "Useful headline", "url": "https://example.com/first"},
+        {"title": "Second headline", "url": "https://example.com/second",
+         "source": "News & Media", "snippet": "A & B"},
+        {"title": "Third headline", "url": "https://example.com/third",
+         "source": "Publisher", "snippet": "Summary", "time": 1783389100},
+    ]
+    assert malformed.source == 42
+    assert malformed.time == [123]
+    assert boolean_time.time is True
+    assert boolean_time.source == "News &amp; Media"

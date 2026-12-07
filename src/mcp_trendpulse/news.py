@@ -168,6 +168,18 @@ def _provider_identity_text(value: object) -> str | None:
     return value.strip() or None
 
 
+def _provider_optional_news_text(value: object) -> str | None:
+    """Keep optional display text within the published string-or-null contract."""
+    return unescape(value) if isinstance(value, str) else None
+
+
+def _provider_news_time(value: object) -> str | int | None:
+    """Preserve provider publication times without coercing booleans or containers."""
+    if isinstance(value, bool):
+        return None
+    return value if isinstance(value, (str, int)) else None
+
+
 def _provider_web_link(value: object) -> str | None:
     """Expose only ordinary web links from optional provider metadata."""
     # Check before stripping or parsing: URL parsers can silently discard controls.
@@ -232,10 +244,10 @@ def _trend_news_context(articles: object) -> list[dict]:
         result.append({
             "title": title,
             "url": url,
-            "source": _decode_provider_text(getattr(article, "source", None)),
+            "source": _provider_optional_news_text(getattr(article, "source", None)),
             "picture": _provider_web_link(getattr(article, "picture", None)),
-            "time": getattr(article, "time", None),
-            "snippet": _decode_provider_text(getattr(article, "snippet", None)),
+            "time": _provider_news_time(getattr(article, "time", None)),
+            "snippet": _provider_optional_news_text(getattr(article, "snippet", None)),
         })
     return result
 
@@ -267,7 +279,10 @@ def _validated_region_resolution(resolution: str) -> str:
 
 def _restore_feed_title_if_placeholder(article: newspaper.Article, gnews_article: dict) -> None:
     """Prefer Google News' title when extraction returns a generic challenge-page title."""
-    feed_title = str(gnews_article.get("title") or "").strip()
+    raw_feed_title = gnews_article.get("title")
+    if not isinstance(raw_feed_title, str):
+        return
+    feed_title = raw_feed_title.strip()
     article_title = str(getattr(article, "title", "") or "").strip()
     if feed_title and (not article_title or article_title.casefold() in _ARTICLE_TITLE_PLACEHOLDERS):
         article.title = feed_title
@@ -494,6 +509,8 @@ class _DeferredUrlGNews(GNews):
     """Leave Google News RSS links unresolved for TrendPulse's article pipeline."""
 
     def _process(self, item):
+        if not isinstance(item, Mapping):
+            return None
         feed_source = item.get("source")
         source_url = feed_source.get("href") if isinstance(feed_source, dict) else None
         if not isinstance(source_url, str):
@@ -508,11 +525,12 @@ class _DeferredUrlGNews(GNews):
             return None
 
         url = item.get("link")
-        if not url:
+        if not isinstance(url, str) or not url.strip():
             return None
+        description = item.get("description")
         return {
             "title": item.get("title", ""),
-            "description": self._clean(item.get("description", "")),
+            "description": self._clean(description) if isinstance(description, str) and description else "",
             "published date": item.get("published", ""),
             "url": url,
             "publisher": item.get("source", " "),
@@ -1608,8 +1626,10 @@ async def get_trending_terms(geo: str = "US", full_data: bool = False) -> list[d
                 normalized_article.url = article_url
             if hasattr(normalized_article, "picture"):
                 normalized_article.picture = _provider_web_link(getattr(article, "picture", None))
-            normalized_article.source = _decode_provider_text(getattr(article, "source", None))
-            normalized_article.snippet = _decode_provider_text(getattr(article, "snippet", None))
+            normalized_article.source = _provider_optional_news_text(getattr(article, "source", None))
+            normalized_article.snippet = _provider_optional_news_text(getattr(article, "snippet", None))
+            if hasattr(normalized_article, "time"):
+                normalized_article.time = _provider_news_time(getattr(article, "time", None))
             valid_articles.append(normalized_article)
         if hasattr(normalized_trend, "news"):
             normalized_trend.news = valid_articles
