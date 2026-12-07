@@ -223,18 +223,27 @@ def watch_remove(rule_id):
     click.echo(json.dumps({"id": rule_id, "deleted": deleted}, sort_keys=True))
 
 
+def _read_watch_evidence(path: Path) -> bytes:
+    from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES
+
+    # Enforce the limit on the read itself, even if the file grows concurrently.
+    with path.open("rb") as handle:
+        payload = handle.read(MAX_EVIDENCE_BYTES + 1)
+    if len(payload) > MAX_EVIDENCE_BYTES:
+        raise ValueError("Evidence file exceeds 256 KiB")
+    return payload
+
+
 @watch.command("evaluate")
 @click.option("--id", "rule_id", required=True, help="Existing watch rule ID.")
 @click.option("--evidence", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True)
 @click.option("--dry-run", is_flag=True, help="Preview the decision without recording an alert or consuming cooldown.")
 def watch_evaluate(rule_id, evidence, dry_run):
-    from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES, WatchStore
+    from mcp_trendpulse.trend_watch import WatchStore
 
     try:
-        if evidence.stat().st_size > MAX_EVIDENCE_BYTES:
-            raise ValueError("Evidence file exceeds 256 KiB")
+        payload = _read_watch_evidence(evidence)
         store = WatchStore()
-        payload = evidence.read_bytes()
         result = store.preview(rule_id, payload) if dry_run else store.evaluate_and_record(rule_id, payload)
     except (OSError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
@@ -254,7 +263,7 @@ def watch_evaluate(rule_id, evidence, dry_run):
 def watch_preview_all(evidence_files, output_format, output_file):
     """Preview all saved watches against supplied matching series without network calls."""
     from mcp_trendpulse.evidence_json import load_evidence_json
-    from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES, WatchStore, evaluate_watch, parse_evidence
+    from mcp_trendpulse.trend_watch import WatchStore, evaluate_watch, parse_evidence
 
     try:
         if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
@@ -269,11 +278,7 @@ def watch_preview_all(evidence_files, output_format, output_file):
         known = {(rule.keyword, rule.market) for rule in rules}
         series = {}
         for path in evidence_files:
-            if path.stat().st_size > MAX_EVIDENCE_BYTES:
-                raise ValueError("Evidence file exceeds 256 KiB")
-            payload = path.read_bytes()
-            if len(payload) > MAX_EVIDENCE_BYTES:
-                raise ValueError("Evidence file exceeds 256 KiB")
+            payload = _read_watch_evidence(path)
             try:
                 envelope = load_evidence_json(payload)
             except (UnicodeError, json.JSONDecodeError) as exc:
@@ -393,13 +398,12 @@ def watch_preview_all(evidence_files, output_format, output_file):
 def watch_backtest(rule_id, evidence, growth_pct, minimum_interest, window, cooldown_days,
                    compare_baseline, output_format, output_file):
     """Simulate historic threshold decisions offline without updating cooldown."""
-    from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES, WatchStore
+    from mcp_trendpulse.trend_watch import WatchStore
 
     try:
-        if evidence.stat().st_size > MAX_EVIDENCE_BYTES:
-            raise ValueError("Evidence file exceeds 256 KiB")
+        payload = _read_watch_evidence(evidence)
         result = WatchStore().backtest(
-            rule_id, evidence.read_bytes(), growth_pct=growth_pct,
+            rule_id, payload, growth_pct=growth_pct,
             minimum_interest=minimum_interest, window=window, cooldown_days=cooldown_days,
             compare_baseline=compare_baseline,
         )
