@@ -23,10 +23,26 @@ from mcp_trendpulse import news
         ("", -1),
         ("not a volume", -1),
         ("1.2MM", -1),
+        ("1.00000000000000000000000000001", -1),
+        ("1.00000000000000000000000000001K", -1),
+        ("123456789012345678901234567891", 123456789012345678901234567891),
+        ("1.234K", 1234),
+        ("1.2345K", -1),
+        ("9" * 129, -1),
     ],
 )
 def test_parse_trending_volume(volume, expected):
     assert news.parse_trending_volume(volume) == expected
+
+
+async def test_trending_terms_does_not_rank_fractional_volume_rounded_to_integer():
+    malformed = SimpleNamespace(keyword="invalid", volume="9.00000000000000000000000000001M")
+    valid = SimpleNamespace(keyword="valid", volume="1K")
+
+    with patch.object(news.tr, "trending_now_by_rss", return_value=[malformed, valid]):
+        result = await news.get_trending_terms()
+
+    assert result == [{"keyword": "valid", "volume": "1K"}]
 
 
 async def test_get_trending_terms_sorts_abbreviated_volumes_without_normalizing_output():

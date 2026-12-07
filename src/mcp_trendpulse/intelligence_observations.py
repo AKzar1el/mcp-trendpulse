@@ -21,6 +21,11 @@ COMPANY_NUMBER = re.compile(r"[A-Z0-9]{8}")
 LEI = re.compile(r"[A-Z0-9]{20}")
 OPENALEX_WORK = re.compile(r"https://openalex\.org/(W[0-9]{4,15})")
 SAFE_RECORD = re.compile(r"[A-Za-z0-9._:-]{1,100}")
+SOURCE_DATE = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2})"
+    r"(?:[T ](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?)?"
+    r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?"
+)
 ALLOWED = {
     "companies_house", "gleif", "openalex", "usaspending", "ted",
     "github_issues", "cordis", "cfpb", "greenhouse",
@@ -34,17 +39,33 @@ def _text(value: Any, size: int = 130) -> str:
     return " ".join(value.split())[:size] if isinstance(value, str) else ""
 
 
-def _date(value: Any, asof: date) -> str | None:
+def _registry_identifier(value: Any, pattern: re.Pattern[str]) -> str:
     if not isinstance(value, str):
+        return ""
+    candidate = value.strip()
+    # Unicode uppercasing can turn malformed identifiers into real ASCII IDs.
+    if not candidate.isascii():
+        return ""
+    normalized = candidate.upper()
+    return normalized if pattern.fullmatch(normalized) else ""
+
+
+def _published_day(value: Any) -> date | None:
+    """Validate the entire source date while preserving its published local day."""
+    if not isinstance(value, str) or len(value) > 48:
         return None
-    day_string = value[:10]
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day_string) is None:
+    match = SOURCE_DATE.fullmatch(value)
+    if match is None:
         return None
     try:
-        when = date.fromisoformat(day_string)
+        return date.fromisoformat(match.group(1))
     except ValueError:
         return None
-    return when.isoformat() if when <= asof else None
+
+
+def _date(value: Any, asof: date) -> str | None:
+    when = _published_day(value)
+    return when.isoformat() if when is not None and when <= asof else None
 
 
 def _key(value: Any) -> str:
@@ -105,11 +126,9 @@ def _ted_dates(value: Any) -> list[str]:
     rows = value if isinstance(value, list) else [value]
     valid = []
     for entry in rows[:20]:
-        if isinstance(entry, str) and re.match(r"^\d{4}-\d{2}-\d{2}", entry):
-            try:
-                day = date.fromisoformat(entry[:10]).isoformat()
-            except ValueError:
-                continue
+        published = _published_day(entry)
+        if published is not None:
+            day = published.isoformat()
             if day not in valid:
                 valid.append(day)
     return sorted(valid)
@@ -141,8 +160,8 @@ def _entry(source: str, raw: dict[str, Any], asof: date) -> dict[str, Any] | Non
     """Extract only source-published non-personal fields, never raw payloads."""
     result: dict[str, Any] = {"source": source, "kind": SOURCE_KIND[source]}
     if source == "companies_house":
-        num = _text(raw.get("company_number"), 12).upper()
-        if COMPANY_NUMBER.fullmatch(num) is None:
+        num = _registry_identifier(raw.get("company_number"), COMPANY_NUMBER)
+        if not num:
             return None
         result.update({
             "id": num, "legal_name": _text(raw.get("title")),
@@ -154,9 +173,9 @@ def _entry(source: str, raw: dict[str, Any], asof: date) -> dict[str, Any] | Non
             "event_date": None, "date_semantics": "registry_identity_not_trend",
         })
     elif source == "gleif":
-        lei = _text(raw.get("id"), 22).upper()
+        lei = _registry_identifier(raw.get("id"), LEI)
         attrs = raw.get("attributes")
-        if LEI.fullmatch(lei) is None or not isinstance(attrs, dict):
+        if not lei or not isinstance(attrs, dict):
             return None
         ent = attrs.get("entity")
         if not isinstance(ent, dict):
@@ -167,15 +186,17 @@ def _entry(source: str, raw: dict[str, Any], asof: date) -> dict[str, Any] | Non
         if reg is None:
             reg = ent.get("registrationAuthority")
         authority = reg.get("id") if isinstance(reg, dict) else ""
-        registered = _text(ent.get("registeredAs"), 24).upper()
+        # A malformed optional identifier must not discard the entire source batch.
+        if not isinstance(authority, str) or authority not in UK_COMPANIES_HOUSE_RA:
+            authority = ""
         company_number = (
-            registered if authority in UK_COMPANIES_HOUSE_RA
-            and COMPANY_NUMBER.fullmatch(registered) else ""
+            _registry_identifier(ent.get("registeredAs"), COMPANY_NUMBER)
+            if authority else ""
         )
         result.update({
             "id": lei, "legal_name": _text(name.get("name")) if isinstance(name, dict) else "",
             "lei": lei, "company_number": company_number,
-            "registration_authority": authority if authority in UK_COMPANIES_HOUSE_RA else "",
+            "registration_authority": authority,
             "reference": "https://api.gleif.org/api/v1/lei-records/" + lei,
             "event_date": None, "date_semantics": "registry_identity_not_trend",
         })
@@ -361,13 +382,13 @@ def observe_source_snapshots(
         if not isinstance(row, dict):
             raise ValueError("Each snapshot must be an object")
         source = row.get("source")
-        if source not in ALLOWED:
+        if not isinstance(source, str) or source not in ALLOWED:
             raise ValueError("Unsupported source; only nine validated observation adapters accepted")
         if source in source_unique:
             raise ValueError("Only one source response per observation batch")
         source_unique.add(source)
         status = row.get("status")
-        if status not in {"observed", "unavailable", "invalid_source_shape", "rate_limited"}:
+        if not isinstance(status, str) or status not in {"observed", "unavailable", "invalid_source_shape", "rate_limited"}:
             raise ValueError("Unknown source response status")
         report: dict[str, Any] = {
             "source": source, "kind": SOURCE_KIND[source], "status": status,

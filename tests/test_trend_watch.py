@@ -12,7 +12,7 @@ import pytest
 from click.testing import CliRunner
 
 from mcp_trendpulse.cli import cli
-from mcp_trendpulse.trend_watch import WatchStore, parse_evidence
+from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES, WatchStore, parse_evidence
 
 
 def evidence(keyword, market, scores, *, partial_last=False):
@@ -24,6 +24,46 @@ def evidence(keyword, market, scores, *, partial_last=False):
     if partial_last:
         points[-1]["isPartial"] = True
     return json.dumps({"keyword": keyword, "market": market, "points": points}).encode()
+
+
+@pytest.mark.parametrize("command", ["evaluate", "preview-all", "backtest"])
+@pytest.mark.parametrize("extra_bytes", [0, 1])
+def test_watch_cli_bounds_evidence_read_even_if_file_grows(tmp_path, monkeypatch, command, extra_bytes):
+    monkeypatch.setenv("TRENDPULSE_WATCH_DIR", str(tmp_path))
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    payload = evidence(rule.keyword, rule.market, [10, 10, 40, 60])
+    path = tmp_path / "growing.json"
+    path.write_bytes(payload)
+    # Simulate a stream that grows after the filesystem size was checked.
+    contents = payload.ljust(MAX_EVIDENCE_BYTES + extra_bytes, b" ")
+    original_open = Path.open
+    reads = []
+
+    class EvidenceReader(io.BytesIO):
+        def read(self, size=-1):
+            reads.append(size)
+            return super().read(size)
+
+    def open_file(file_path, *args, **kwargs):
+        if file_path == path:
+            return EvidenceReader(contents)
+        return original_open(file_path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_file)
+    args = ["watch", command, "--evidence", str(path)]
+    if command != "preview-all":
+        args.extend(["--id", rule.id])
+    if command == "evaluate":
+        args.append("--dry-run")
+    result = CliRunner().invoke(cli, args)
+
+    assert reads == [MAX_EVIDENCE_BYTES + 1]
+    if extra_bytes:
+        assert result.exit_code != 0 and "256 KiB" in result.output
+    else:
+        assert result.exit_code == 0, result.output
+    assert store.get(rule.id).last_alert_date is None
 
 
 def test_rule_evaluation_trigger_then_duplicate_and_cooldown(tmp_path):
@@ -311,6 +351,33 @@ def test_watch_preview_invalid_evidence_preserves_alert_history(tmp_path):
     with pytest.raises(ValueError, match="does not match"):
         store.preview(rule.id, evidence("AI", "GB", [10, 10, 50, 60]))
     assert store.get(rule.id).last_alert_date is None
+
+
+@pytest.mark.parametrize("command", ["evaluate", "backtest", "preview-all"])
+@pytest.mark.parametrize("original,replacement", [
+    (b'"market": "US"', b'"market": "GB", "market": "US"'),
+    (b'"value": 10', b'"value": 100, "value": 10'),
+    (b'"value": 10', b'"isPartial": true, "isPartial": false, "value": 10'),
+])
+def test_watch_rejects_duplicate_json_keys_without_state_changes(tmp_path, monkeypatch, command, original, replacement):
+    monkeypatch.setenv("TRENDPULSE_WATCH_DIR", str(tmp_path))
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    payload = evidence("AI", "US", [10, 10, 50, 60]).replace(original, replacement, 1)
+    assert replacement in payload
+    path = tmp_path / "ambiguous.json"
+    path.write_bytes(payload)
+    args = ["watch", command, "--evidence", str(path)]
+    if command != "preview-all":
+        args.extend(["--id", rule.id])
+    destination = tmp_path / "report.json"
+    if command != "evaluate":
+        args.extend(["--output-file", str(destination)])
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 1, result.output
+    assert "Duplicate JSON key" in result.output
+    assert not destination.exists()
+    assert store.get(rule.id) == rule
 
 
 @pytest.mark.parametrize("command", ["evaluate", "backtest", "preview-all"])
@@ -711,12 +778,121 @@ def test_zero_baseline_is_not_an_infinite_growth_alert(tmp_path):
     assert store.get(rule.id).last_alert_date is None
 
 
+@pytest.mark.parametrize("literal", [b"1e-9999", b"-1e-9999"])
+def test_watch_rejects_underflowed_nonzero_values_without_recording(tmp_path, literal):
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    payload = evidence(rule.keyword, rule.market, [10, 10, 80, 100]).replace(b'"value": 10', b'"value": ' + literal, 2)
+
+    with pytest.raises(ValueError, match="underflows to zero"):
+        store.preview(rule.id, payload)
+    with pytest.raises(ValueError, match="underflows to zero"):
+        store.evaluate_and_record(rule.id, payload)
+    assert store.get(rule.id).last_alert_date is None
+
+
+@pytest.mark.parametrize("score", ["-1e-9999", "1e-9999", "80", "8_0", True, None, [], {}])
+@pytest.mark.parametrize("partial_last", [False, True])
+def test_watch_requires_json_number_scores_without_recording(tmp_path, score, partial_last):
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    payload = evidence(rule.keyword, rule.market, [10, 10, 80, score], partial_last=partial_last)
+
+    for evaluate in (store.preview, store.evaluate_and_record, store.backtest):
+        with pytest.raises(ValueError, match="valid date and interest value"):
+            evaluate(rule.id, payload)
+    assert store.get(rule.id).last_alert_date is None
+
+
+def test_watch_accepts_numeric_score_boundaries_and_fractions():
+    rows = parse_evidence(evidence("AI", "US", [0, 12.5, 100]), keyword="AI", market="US")
+    assert [score for _, score in rows] == [0.0, 12.5, 100.0]
+
+
+@pytest.mark.parametrize("baseline", [1e-310, 5e-324])
+def test_positive_baseline_overflow_abstains_without_recording(tmp_path, baseline):
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    payload = evidence(rule.keyword, rule.market, [baseline, baseline, 80, 100])
+
+    for decision in (store.preview(rule.id, payload), store.evaluate_and_record(rule.id, payload)):
+        assert decision.status == "nonfinite_growth"
+        assert decision.growth_pct is None
+        assert decision.baseline_interest == baseline
+        assert decision.current_interest == 90.0
+        assert "Infinity" not in decision.as_json()
+    assert store.get(rule.id).last_alert_date is None
+
+    report = store.backtest(rule.id, payload)
+    assert report["status_counts"] == {"nonfinite_growth": 1}
+    assert report["simulated_alerts"] == []
+    json.dumps(report, allow_nan=False)
+
+
+def test_finite_growth_from_small_positive_baseline_still_triggers(tmp_path):
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    decision = store.evaluate_and_record(rule.id, evidence(rule.keyword, rule.market, [1e-10, 1e-10, 80, 100]))
+    assert decision.status == "triggered"
+    assert decision.growth_pct > 1e10
+    assert "Infinity" not in decision.as_json()
+
+
+def test_nonfinite_growth_batch_preview_emits_strict_json(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRENDPULSE_WATCH_DIR", str(tmp_path))
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    path = tmp_path / "series.json"
+    path.write_bytes(evidence(rule.keyword, rule.market, [1e-310, 1e-310, 80, 100]))
+
+    result = CliRunner().invoke(cli, ["watch", "preview-all", "--evidence", str(path)])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    json.dumps(report, allow_nan=False)
+    assert report["status_counts"] == {"nonfinite_growth": 1}
+    assert report["rules"][0]["growth_pct"] is None
+    assert store.get(rule.id).last_alert_date is None
+
+
 def test_partial_rows_are_discarded_and_insufficient_data_not_alerted(tmp_path):
     store = WatchStore(tmp_path)
     rule = store.create(keyword="test", market="US", window=2)
     decision = store.evaluate_and_record(rule.id, evidence("test", "US", [25, 25, 100, 100], partial_last=True))
     assert decision.status == "insufficient_data"
     assert store.get(rule.id).last_alert_date is None
+
+
+@pytest.mark.parametrize("order,partial_indices", [
+    ([4, 0, 1, 2, 3], [4]),
+    ([1, 2, 3, 4, 0], [0]),
+    ([0, 2, 1, 3, 4], [1, 2]),
+    ([4, 3, 2, 1, 0], [0, 1, 2, 3, 4]),
+    ([1, 0, 2, 3, 4], []),
+])
+def test_watch_rejects_unsorted_evidence_even_when_rows_are_partial(tmp_path, order, partial_indices):
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    payload = json.loads(evidence("AI", "US", [10, 10, 40, 60, 80]))
+    for index in partial_indices:
+        payload["points"][index]["isPartial"] = True
+    payload["points"] = [payload["points"][index] for index in order]
+    encoded = json.dumps(payload).encode()
+
+    for evaluate in (store.preview, store.evaluate_and_record, store.backtest):
+        with pytest.raises(ValueError, match="sorted by date"):
+            evaluate(rule.id, encoded)
+    assert store.get(rule.id).last_alert_date is None
+
+
+def test_watch_accepts_chronological_partial_rows_without_using_their_scores():
+    payload = json.loads(evidence("AI", "US", [10, 99, 20, 98, 30]))
+    for index in (1, 3):
+        payload["points"][index]["isPartial"] = True
+    rows = parse_evidence(json.dumps(payload).encode(), keyword="AI", market="US")
+    assert rows == [
+        (date.fromisoformat(payload["points"][index]["date"]), score)
+        for index, score in ((0, 10), (2, 20), (4, 30))
+    ]
 
 
 def test_below_threshold_does_not_consume_alert(tmp_path):

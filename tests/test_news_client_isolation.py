@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -59,6 +60,44 @@ def test_google_news_client_defers_rss_url_resolution():
     assert result["url"] == rss_url
     assert result["title"] == "Example title"
     assert result["published date"] == "Wed, 23 Sep 2026 10:00:00 GMT"
+
+
+@pytest.mark.parametrize("description", [None, 42, False, [], {"html": "untrusted"}])
+def test_google_news_client_preserves_entries_with_invalid_optional_descriptions(description):
+    client = news._DeferredUrlGNews(language="en", country="US")
+    item = {
+        "link": "https://example.com/article",
+        "title": "Usable headline",
+        "description": description,
+    }
+
+    result = client._process(item)
+
+    assert result["title"] == "Usable headline"
+    assert result["url"] == item["link"]
+    assert result["description"] == ""
+
+
+def test_google_news_feed_isolates_malformed_entries_and_preserves_valid_descriptions(monkeypatch):
+    client = news._DeferredUrlGNews(language="en", country="US")
+    entries = [
+        None,
+        {"link": 42},
+        {"link": "   "},
+        {"link": "https://example.com/first", "description": None},
+        {"link": "https://example.com/second", "description": "<b>News</b>&nbsp;update"},
+        {"link": "https://example.com/third"},
+    ]
+    monkeypatch.setattr(client, "_fetch_feed", lambda url: SimpleNamespace(status=200, entries=entries))
+
+    result = client._get_news("")
+
+    assert [(item["url"], item["description"]) for item in result] == [
+        ("https://example.com/first", ""),
+        ("https://example.com/second", "News update"),
+        ("https://example.com/third", ""),
+    ]
+
 
 @pytest.mark.parametrize(
     ("source", "excluded", "accepted"),

@@ -223,18 +223,27 @@ def watch_remove(rule_id):
     click.echo(json.dumps({"id": rule_id, "deleted": deleted}, sort_keys=True))
 
 
+def _read_watch_evidence(path: Path) -> bytes:
+    from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES
+
+    # Enforce the limit on the read itself, even if the file grows concurrently.
+    with path.open("rb") as handle:
+        payload = handle.read(MAX_EVIDENCE_BYTES + 1)
+    if len(payload) > MAX_EVIDENCE_BYTES:
+        raise ValueError("Evidence file exceeds 256 KiB")
+    return payload
+
+
 @watch.command("evaluate")
 @click.option("--id", "rule_id", required=True, help="Existing watch rule ID.")
 @click.option("--evidence", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True)
 @click.option("--dry-run", is_flag=True, help="Preview the decision without recording an alert or consuming cooldown.")
 def watch_evaluate(rule_id, evidence, dry_run):
-    from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES, WatchStore
+    from mcp_trendpulse.trend_watch import WatchStore
 
     try:
-        if evidence.stat().st_size > MAX_EVIDENCE_BYTES:
-            raise ValueError("Evidence file exceeds 256 KiB")
+        payload = _read_watch_evidence(evidence)
         store = WatchStore()
-        payload = evidence.read_bytes()
         result = store.preview(rule_id, payload) if dry_run else store.evaluate_and_record(rule_id, payload)
     except (OSError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
@@ -254,7 +263,7 @@ def watch_evaluate(rule_id, evidence, dry_run):
 def watch_preview_all(evidence_files, output_format, output_file):
     """Preview all saved watches against supplied matching series without network calls."""
     from mcp_trendpulse.evidence_json import load_evidence_json
-    from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES, WatchStore, evaluate_watch, parse_evidence
+    from mcp_trendpulse.trend_watch import WatchStore, evaluate_watch, parse_evidence
 
     try:
         if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
@@ -269,11 +278,7 @@ def watch_preview_all(evidence_files, output_format, output_file):
         known = {(rule.keyword, rule.market) for rule in rules}
         series = {}
         for path in evidence_files:
-            if path.stat().st_size > MAX_EVIDENCE_BYTES:
-                raise ValueError("Evidence file exceeds 256 KiB")
-            payload = path.read_bytes()
-            if len(payload) > MAX_EVIDENCE_BYTES:
-                raise ValueError("Evidence file exceeds 256 KiB")
+            payload = _read_watch_evidence(path)
             try:
                 envelope = load_evidence_json(payload)
             except (UnicodeError, json.JSONDecodeError) as exc:
@@ -393,13 +398,12 @@ def watch_preview_all(evidence_files, output_format, output_file):
 def watch_backtest(rule_id, evidence, growth_pct, minimum_interest, window, cooldown_days,
                    compare_baseline, output_format, output_file):
     """Simulate historic threshold decisions offline without updating cooldown."""
-    from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES, WatchStore
+    from mcp_trendpulse.trend_watch import WatchStore
 
     try:
-        if evidence.stat().st_size > MAX_EVIDENCE_BYTES:
-            raise ValueError("Evidence file exceeds 256 KiB")
+        payload = _read_watch_evidence(evidence)
         result = WatchStore().backtest(
-            rule_id, evidence.read_bytes(), growth_pct=growth_pct,
+            rule_id, payload, growth_pct=growth_pct,
             minimum_interest=minimum_interest, window=window, cooldown_days=cooldown_days,
             compare_baseline=compare_baseline,
         )
@@ -1598,6 +1602,7 @@ def intelligence_signal_schema(output_format):
               default="text", show_default=True)
 def intelligence_phrase_hypotheses(input_file, output_format):
     """M12: multilingual source-preserving phrase and intent heuristics, offline."""
+    from mcp_trendpulse.evidence_json import load_evidence_json
     from mcp_trendpulse.intelligence_phrases import (
         MAX_INPUT_BYTES, extract_phrase_hypotheses, format_phrase_hypotheses,
     )
@@ -1607,7 +1612,7 @@ def intelligence_phrase_hypotheses(input_file, output_format):
             data = file.read(MAX_INPUT_BYTES + 1)
         if len(data) > MAX_INPUT_BYTES:
             raise ValueError("Input exceeds the bounded local JSON size")
-        payload = json.loads(data.decode("utf-8"))
+        payload = load_evidence_json(data)
         report = extract_phrase_hypotheses(payload)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError,
             json.JSONDecodeError):
@@ -1632,12 +1637,15 @@ def intelligence_phrase_hypotheses(input_file, output_format):
               default="text", show_default=True)
 def intelligence_cluster_keywords(input_file, threshold, output_format):
     """Lexically cluster up to 200 existing sourced keyword signals offline."""
+    from mcp_trendpulse.evidence_json import load_evidence_json
     from mcp_trendpulse.intelligence_keywords import cluster_keyword_signals
 
     try:
-        if input_file.stat().st_size > 128 * 1024:
+        with input_file.open("rb") as handle:
+            raw = handle.read(128 * 1024 + 1)
+        if len(raw) > 128 * 1024:
             raise ValueError("Input JSON cannot exceed 128 KiB")
-        payload = json.loads(input_file.read_text(encoding="utf-8"))
+        payload = load_evidence_json(raw)
         if isinstance(payload, dict) and payload.get("mode") == (
             "google_trending_now_public_rss_source_attributed"
         ):
@@ -1992,6 +2000,7 @@ def intelligence_stackexchange_questions(tag, term, days, limit, execute, output
               type=click.Choice(["text", "json"]))
 def intelligence_lifecycle(input_file, output_format):
     """M13: offline aligned-source history, conservative lifecycle heuristics."""
+    from mcp_trendpulse.evidence_json import load_evidence_json
     from mcp_trendpulse.intelligence_lifecycle import (
         MAX_INPUT_BYTES, analyze_lifecycle, format_lifecycle_report,
     )
@@ -2001,7 +2010,7 @@ def intelligence_lifecycle(input_file, output_format):
             raw = handle.read(MAX_INPUT_BYTES + 1)
         if len(raw) > MAX_INPUT_BYTES:
             raise ValueError("Input exceeds bounded file size")
-        report = analyze_lifecycle(json.loads(raw.decode("utf-8")))
+        report = analyze_lifecycle(load_evidence_json(raw))
     except (OSError, UnicodeError, ValueError, KeyError, TypeError,
             json.JSONDecodeError):
         raise click.ClickException(
@@ -2023,6 +2032,7 @@ def intelligence_lifecycle(input_file, output_format):
               show_default=True)
 def intelligence_research_report(input_file, output_format):
     """M14: read-only cross-source research, no live provider or demand score."""
+    from mcp_trendpulse.evidence_json import load_evidence_json
     from mcp_trendpulse.intelligence_research import (
         MAX_INPUT_BYTES, format_public_research, synthesize_public_research,
     )
@@ -2032,7 +2042,7 @@ def intelligence_research_report(input_file, output_format):
             raw = source.read(MAX_INPUT_BYTES + 1)
         if len(raw) > MAX_INPUT_BYTES:
             raise ValueError("M14 input exceeds allowed size")
-        report = synthesize_public_research(json.loads(raw.decode("utf-8")))
+        report = synthesize_public_research(load_evidence_json(raw))
     except (OSError, UnicodeError, ValueError, TypeError, KeyError,
             OverflowError, json.JSONDecodeError):
         # Never echo source tokens, file content or potentially private paths.
@@ -2147,13 +2157,19 @@ def intelligence_discover(lookback_days, limit, ted_date_slices, measure_trends,
             raise ValueError("--keyword-evidence-file requires --idea-map")
         parsed_keyword_evidence = None
         if keyword_evidence_file is not None:
+            from mcp_trendpulse.evidence_json import load_evidence_json
             from mcp_trendpulse.intelligence_idea_map import MAX_EVIDENCE_BYTES
 
             if keyword_evidence_file.stat().st_size > MAX_EVIDENCE_BYTES:
                 raise ValueError("Keyword evidence exceeds 64 KiB")
-            parsed_keyword_evidence = json.loads(
-                keyword_evidence_file.read_text(encoding="utf-8")
-            )
+            # Bound the read even when the file grows after the size check.
+            with keyword_evidence_file.open("rb") as handle:
+                payload = handle.read(MAX_EVIDENCE_BYTES + 1)
+            if len(payload) > MAX_EVIDENCE_BYTES:
+                raise ValueError("Keyword evidence exceeds 64 KiB")
+            parsed_keyword_evidence = load_evidence_json(payload)
+            if not isinstance(parsed_keyword_evidence, dict):
+                raise ValueError("Keyword evidence must be an object")
         response = discover_current(
             lookback_days=lookback_days, limit=limit, execute=execute,
             ted_date_slices=int(ted_date_slices), measure_trends=measure_trends,

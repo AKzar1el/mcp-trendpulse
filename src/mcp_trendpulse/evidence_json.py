@@ -1,12 +1,52 @@
-"""Bound JSON nesting before decoding caller-supplied offline evidence."""
+"""Validate JSON structure before consuming caller-supplied offline evidence."""
 
 import json
+import math
 
 MAX_JSON_NESTING = 64
 
 
-def load_evidence_json(raw: bytes, *, encoding: str = "utf-8", **kwargs):
-    """Decode size-bounded evidence consistently across Python JSON decoders."""
+def _unique_keys(pairs):
+    data = {}
+    for key, value in pairs:
+        if key in data:
+            raise ValueError("Duplicate JSON key")
+        data[key] = value
+    return data
+
+
+def _invalid_constant(value):
+    raise ValueError(f"Invalid JSON numeric constant: {value}")
+
+
+def _finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite or nonnumeric evidence value")
+    # Do not silently turn a nonzero observation into zero during conversion.
+    if number == 0.0 and any(digit in "123456789" for digit in value.lower().partition("e")[0]):
+        raise ValueError("Evidence number underflows to zero")
+    return number
+
+
+def _validate_unicode(value):
+    # JSON escape sequences can introduce lone surrogates even in UTF-8 input.
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("Invalid Unicode surrogate in evidence JSON") from exc
+    elif isinstance(value, list):
+        for item in value:
+            _validate_unicode(item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _validate_unicode(key)
+            _validate_unicode(item)
+
+
+def load_evidence_json(raw: bytes, *, encoding: str = "utf-8"):
+    """Decode size-bounded evidence with unique keys, finite numbers and valid Unicode."""
     text = raw.decode(encoding)
     depth = 0
     in_string = escaped = False
@@ -29,6 +69,10 @@ def load_evidence_json(raw: bytes, *, encoding: str = "utf-8", **kwargs):
 
     # Keep decoder-specific recursion errors in the normal validation contract.
     try:
-        return json.loads(text, **kwargs)
+        data = json.loads(
+            text, object_pairs_hook=_unique_keys, parse_constant=_invalid_constant, parse_float=_finite_float,
+        )
+        _validate_unicode(data)
+        return data
     except RecursionError as exc:
         raise ValueError("Evidence exceeds supported JSON nesting depth") from exc
