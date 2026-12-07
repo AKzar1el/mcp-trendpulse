@@ -6,6 +6,7 @@ This is an evidence-quality inventory, not a comparison of cross-capture Trends 
 import csv
 import io
 import json
+import stat
 from pathlib import Path
 
 from mcp_trendpulse.brief_review import (
@@ -45,7 +46,11 @@ def audit_saved_briefs(paths, *, output_format="markdown", as_of=None, max_age_d
         try:
             if path.is_symlink():
                 raise ValueError("Symbolic-link evidence is not supported")
-            identity = str(path.resolve(strict=True)).casefold()
+            file_stat = path.stat()
+            if not stat.S_ISREG(file_stat.st_mode):
+                raise ValueError("Evidence must be a regular file")
+            # File identity detects hard links without conflating distinct case-sensitive names.
+            identity = (file_stat.st_dev, file_stat.st_ino) if file_stat.st_ino else path.resolve(strict=True)
             if identity in seen:
                 raise ValueError("Duplicate evidence file")
             seen.add(identity)
