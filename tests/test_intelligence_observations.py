@@ -309,6 +309,43 @@ def test_cannot_claim_temporal_change_from_old_record():
     assert x["dated_recent_sample_records"] == 0
 
 
+@pytest.mark.parametrize("value", [
+    "2026-11-18garbage", "2026-11-18T25:00:00Z",
+    "2026-11-18T12:60:00Z", "2026-11-18+01:99",
+    "2026-11-18T12:00:00+24:00", "2026-02-30",
+])
+def test_invalid_provider_dates_remain_undated(value):
+    result = review([observed("openalex", [research(value)])])
+    assert result["records_reviewed"] == 1
+    assert result["sample_records"][0]["event_date"] is None
+    assert result["dated_recent_sample_records"] == 0
+
+
+@pytest.mark.parametrize("value", [
+    "2026-11-18", "2026-11-18+01:00", "2026-11-18Z",
+    "2026-11-18T00:01:02.123456789+02:00", "2026-11-18T23:59:59Z",
+])
+def test_valid_provider_dates_preserve_published_calendar_day(value):
+    result = review([observed("openalex", [research(value)])])
+    assert result["sample_records"][0]["event_date"] == "2026-11-18"
+    assert result["dated_recent_sample_records"] == 1
+
+
+def test_ted_deadlines_reject_invalid_suffixes_and_keep_valid_future_dates():
+    result = review([observed("ted", [{
+        "publication-number": "123456-2026",
+        "publication-date": "2026-11-18+01:00",
+        "deadline-receipt-tender-date-lot": [
+            "2026-12-28garbage", "2026-12-25T10:99:00Z",
+            "2026-12-21+01:00", "2026-12-20T12:00:00Z",
+            "2026-12-21", "2026-02-30",
+        ],
+    }])])
+    record = result["sample_records"][0]
+    assert record["event_date"] == "2026-11-18"
+    assert record["lot_deadline_dates"] == ["2026-12-20", "2026-12-21"]
+
+
 def test_all_eighteen_lanes_have_explicit_partial_topic_coverage():
     x = review([
         observed("openalex", [research()]),
