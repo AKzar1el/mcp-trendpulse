@@ -23,6 +23,9 @@ def _finite_float(value):
     number = float(value)
     if not math.isfinite(number):
         raise ValueError("Non-finite or nonnumeric evidence value")
+    # Do not silently turn a nonzero observation into zero during conversion.
+    if number == 0.0 and any(digit in "123456789" for digit in value.lower().partition("e")[0]):
+        raise ValueError("Evidence number underflows to zero")
     return number
 
 
