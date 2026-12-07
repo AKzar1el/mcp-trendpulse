@@ -90,6 +90,74 @@ def test_company_names_never_override_nonmatching_official_identifiers(num, auth
     assert match["name_only_matches_promoted"] == 0
 
 
+@pytest.mark.parametrize("authority", [[], {"id": "RA000585"}, ["RA000585"], None, 585])
+@pytest.mark.parametrize("field", ["registeredAt", "registrationAuthority"])
+def test_malformed_registration_authority_keeps_lei_without_registry_join(authority, field):
+    malformed = lei(authority=authority)
+    entity = malformed["attributes"]["entity"]
+    entity[field] = entity.pop("registeredAt")
+    valid = lei()
+    valid["id"] = "529900EXAMPLE1234568"
+    result = review([
+        observed("companies_house", [company()]),
+        observed("gleif", [malformed, valid]),
+        observed("openalex", [research()]),
+    ])
+    assert result["records_reviewed"] == 4
+    assert [row["lei"] for row in result["exact_registry_matches"]] == [valid["id"]]
+    row = next(row for row in result["sample_records"] if row["id"] == malformed["id"])
+    assert row["registration_authority"] == ""
+    assert row["company_number"] == ""
+
+
+@pytest.mark.parametrize("value", [[], {}, ["gleif"], {"value": "observed"}])
+@pytest.mark.parametrize("field,message", [("source", "Unsupported source"), ("status", "Unknown source response status")])
+def test_malformed_snapshot_discriminators_raise_validation_error(field, message, value):
+    snapshot = observed("gleif", [lei()])
+    snapshot[field] = value
+    with pytest.raises(ValueError, match=message):
+        review([snapshot])
+
+
+@pytest.mark.parametrize("invalid,normalized", [
+    ("\u017fC123456", "SC123456"),
+    ("\u00df123456", "SS123456"),
+])
+@pytest.mark.parametrize("malformed_source", ["companies_house", "gleif"])
+def test_non_ascii_registry_number_cannot_create_exact_join(invalid, normalized, malformed_source):
+    company_number = invalid if malformed_source == "companies_house" else normalized
+    registered_as = invalid if malformed_source == "gleif" else normalized
+    result = review([
+        observed("companies_house", [company(company_number)]),
+        observed("gleif", [lei(registered_as)]),
+    ])
+    assert result["exact_registry_matches"] == []
+    if malformed_source == "gleif":
+        assert result["records_reviewed"] == 2
+        assert result["sample_records"][1]["company_number"] == ""
+    else:
+        assert result["records_reviewed"] == 1
+
+
+def test_non_ascii_lei_is_not_promoted_to_ascii_identifier():
+    malformed = lei()
+    malformed["id"] = "529900EXAMPLE123456\u017f"
+    result = review([observed("gleif", [malformed, lei()])])
+    assert result["records_reviewed"] == 1
+    assert result["sample_records"][0]["lei"] == lei()["id"]
+
+
+def test_ascii_registry_identifiers_preserve_case_and_whitespace_normalization():
+    valid = lei(" sc123456 ")
+    valid["id"] = valid["id"].lower()
+    result = review([
+        observed("companies_house", [company(" sc123456 ")]),
+        observed("gleif", [valid]),
+    ])
+    assert result["exact_registry_matches"][0]["companies_house_number"] == "SC123456"
+    assert result["exact_registry_matches"][0]["lei"] == lei()["id"]
+
+
 def test_names_differ_but_exact_registry_identifiers_require_review():
     result = review([
         observed("companies_house", [company(name="EXAMPLE LTD")]),

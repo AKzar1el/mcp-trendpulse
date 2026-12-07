@@ -34,6 +34,17 @@ def _text(value: Any, size: int = 130) -> str:
     return " ".join(value.split())[:size] if isinstance(value, str) else ""
 
 
+def _registry_identifier(value: Any, pattern: re.Pattern[str]) -> str:
+    if not isinstance(value, str):
+        return ""
+    candidate = value.strip()
+    # Unicode uppercasing can turn malformed identifiers into real ASCII IDs.
+    if not candidate.isascii():
+        return ""
+    normalized = candidate.upper()
+    return normalized if pattern.fullmatch(normalized) else ""
+
+
 def _date(value: Any, asof: date) -> str | None:
     if not isinstance(value, str):
         return None
@@ -141,8 +152,8 @@ def _entry(source: str, raw: dict[str, Any], asof: date) -> dict[str, Any] | Non
     """Extract only source-published non-personal fields, never raw payloads."""
     result: dict[str, Any] = {"source": source, "kind": SOURCE_KIND[source]}
     if source == "companies_house":
-        num = _text(raw.get("company_number"), 12).upper()
-        if COMPANY_NUMBER.fullmatch(num) is None:
+        num = _registry_identifier(raw.get("company_number"), COMPANY_NUMBER)
+        if not num:
             return None
         result.update({
             "id": num, "legal_name": _text(raw.get("title")),
@@ -154,9 +165,9 @@ def _entry(source: str, raw: dict[str, Any], asof: date) -> dict[str, Any] | Non
             "event_date": None, "date_semantics": "registry_identity_not_trend",
         })
     elif source == "gleif":
-        lei = _text(raw.get("id"), 22).upper()
+        lei = _registry_identifier(raw.get("id"), LEI)
         attrs = raw.get("attributes")
-        if LEI.fullmatch(lei) is None or not isinstance(attrs, dict):
+        if not lei or not isinstance(attrs, dict):
             return None
         ent = attrs.get("entity")
         if not isinstance(ent, dict):
@@ -167,15 +178,17 @@ def _entry(source: str, raw: dict[str, Any], asof: date) -> dict[str, Any] | Non
         if reg is None:
             reg = ent.get("registrationAuthority")
         authority = reg.get("id") if isinstance(reg, dict) else ""
-        registered = _text(ent.get("registeredAs"), 24).upper()
+        # A malformed optional identifier must not discard the entire source batch.
+        if not isinstance(authority, str) or authority not in UK_COMPANIES_HOUSE_RA:
+            authority = ""
         company_number = (
-            registered if authority in UK_COMPANIES_HOUSE_RA
-            and COMPANY_NUMBER.fullmatch(registered) else ""
+            _registry_identifier(ent.get("registeredAs"), COMPANY_NUMBER)
+            if authority else ""
         )
         result.update({
             "id": lei, "legal_name": _text(name.get("name")) if isinstance(name, dict) else "",
             "lei": lei, "company_number": company_number,
-            "registration_authority": authority if authority in UK_COMPANIES_HOUSE_RA else "",
+            "registration_authority": authority,
             "reference": "https://api.gleif.org/api/v1/lei-records/" + lei,
             "event_date": None, "date_semantics": "registry_identity_not_trend",
         })
@@ -361,13 +374,13 @@ def observe_source_snapshots(
         if not isinstance(row, dict):
             raise ValueError("Each snapshot must be an object")
         source = row.get("source")
-        if source not in ALLOWED:
+        if not isinstance(source, str) or source not in ALLOWED:
             raise ValueError("Unsupported source; only nine validated observation adapters accepted")
         if source in source_unique:
             raise ValueError("Only one source response per observation batch")
         source_unique.add(source)
         status = row.get("status")
-        if status not in {"observed", "unavailable", "invalid_source_shape", "rate_limited"}:
+        if not isinstance(status, str) or status not in {"observed", "unavailable", "invalid_source_shape", "rate_limited"}:
             raise ValueError("Unknown source response status")
         report: dict[str, Any] = {
             "source": source, "kind": SOURCE_KIND[source], "status": status,
