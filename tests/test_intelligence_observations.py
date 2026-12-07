@@ -119,6 +119,45 @@ def test_malformed_snapshot_discriminators_raise_validation_error(field, message
         review([snapshot])
 
 
+@pytest.mark.parametrize("invalid,normalized", [
+    ("\u017fC123456", "SC123456"),
+    ("\u00df123456", "SS123456"),
+])
+@pytest.mark.parametrize("malformed_source", ["companies_house", "gleif"])
+def test_non_ascii_registry_number_cannot_create_exact_join(invalid, normalized, malformed_source):
+    company_number = invalid if malformed_source == "companies_house" else normalized
+    registered_as = invalid if malformed_source == "gleif" else normalized
+    result = review([
+        observed("companies_house", [company(company_number)]),
+        observed("gleif", [lei(registered_as)]),
+    ])
+    assert result["exact_registry_matches"] == []
+    if malformed_source == "gleif":
+        assert result["records_reviewed"] == 2
+        assert result["sample_records"][1]["company_number"] == ""
+    else:
+        assert result["records_reviewed"] == 1
+
+
+def test_non_ascii_lei_is_not_promoted_to_ascii_identifier():
+    malformed = lei()
+    malformed["id"] = "529900EXAMPLE123456\u017f"
+    result = review([observed("gleif", [malformed, lei()])])
+    assert result["records_reviewed"] == 1
+    assert result["sample_records"][0]["lei"] == lei()["id"]
+
+
+def test_ascii_registry_identifiers_preserve_case_and_whitespace_normalization():
+    valid = lei(" sc123456 ")
+    valid["id"] = valid["id"].lower()
+    result = review([
+        observed("companies_house", [company(" sc123456 ")]),
+        observed("gleif", [valid]),
+    ])
+    assert result["exact_registry_matches"][0]["companies_house_number"] == "SC123456"
+    assert result["exact_registry_matches"][0]["lei"] == lei()["id"]
+
+
 def test_names_differ_but_exact_registry_identifiers_require_review():
     result = review([
         observed("companies_house", [company(name="EXAMPLE LTD")]),
