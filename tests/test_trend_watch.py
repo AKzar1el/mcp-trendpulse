@@ -711,6 +711,51 @@ def test_zero_baseline_is_not_an_infinite_growth_alert(tmp_path):
     assert store.get(rule.id).last_alert_date is None
 
 
+@pytest.mark.parametrize("baseline", [1e-310, 5e-324])
+def test_positive_baseline_overflow_abstains_without_recording(tmp_path, baseline):
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    payload = evidence(rule.keyword, rule.market, [baseline, baseline, 80, 100])
+
+    for decision in (store.preview(rule.id, payload), store.evaluate_and_record(rule.id, payload)):
+        assert decision.status == "nonfinite_growth"
+        assert decision.growth_pct is None
+        assert decision.baseline_interest == baseline
+        assert decision.current_interest == 90.0
+        assert "Infinity" not in decision.as_json()
+    assert store.get(rule.id).last_alert_date is None
+
+    report = store.backtest(rule.id, payload)
+    assert report["status_counts"] == {"nonfinite_growth": 1}
+    assert report["simulated_alerts"] == []
+    json.dumps(report, allow_nan=False)
+
+
+def test_finite_growth_from_small_positive_baseline_still_triggers(tmp_path):
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    decision = store.evaluate_and_record(rule.id, evidence(rule.keyword, rule.market, [1e-10, 1e-10, 80, 100]))
+    assert decision.status == "triggered"
+    assert decision.growth_pct > 1e10
+    assert "Infinity" not in decision.as_json()
+
+
+def test_nonfinite_growth_batch_preview_emits_strict_json(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRENDPULSE_WATCH_DIR", str(tmp_path))
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    path = tmp_path / "series.json"
+    path.write_bytes(evidence(rule.keyword, rule.market, [1e-310, 1e-310, 80, 100]))
+
+    result = CliRunner().invoke(cli, ["watch", "preview-all", "--evidence", str(path)])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    json.dumps(report, allow_nan=False)
+    assert report["status_counts"] == {"nonfinite_growth": 1}
+    assert report["rules"][0]["growth_pct"] is None
+    assert store.get(rule.id).last_alert_date is None
+
+
 def test_partial_rows_are_discarded_and_insufficient_data_not_alerted(tmp_path):
     store = WatchStore(tmp_path)
     rule = store.create(keyword="test", market="US", window=2)

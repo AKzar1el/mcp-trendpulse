@@ -142,6 +142,9 @@ def evaluate_watch(
     if previous <= 0:
         return WatchDecision(rule.id, "zero_baseline", latest, previous, current, None)
     growth = 100.0 * (current - previous) / previous
+    if not math.isfinite(growth):
+        # A tiny positive baseline can overflow even with valid finite inputs.
+        return WatchDecision(rule.id, "nonfinite_growth", latest, previous, current, None)
     if current < rule.minimum_interest or growth < rule.growth_pct:
         status = "below_threshold"
     elif rule.last_alert_date is not None and latest <= rule.last_alert_date:
