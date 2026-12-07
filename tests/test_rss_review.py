@@ -80,6 +80,35 @@ def test_rss_review_rejects_malformed_source_without_report(tmp_path, change):
     assert '"summary"' not in result.output
 
 
+@pytest.mark.parametrize("value", [
+    "2026-11-19X10:00:00+00:00",
+    "2026-11-19T10:00:00+00:99",
+    "2026-11-19T10:00:00-01:60",
+    "2026-11-19T10:00:00+24:00",
+    "2026-02-30T10:00:00Z",
+])
+def test_rss_review_rejects_malformed_publication_dates(tmp_path, value):
+    destination = tmp_path / "report.json"
+    result = _run(tmp_path, _capture([_headline(publish_date=value)]),
+                  "--format", "json", "--output-file", str(destination))
+    assert result.exit_code == 1, result.output
+    assert "Invalid saved RSS headline publish_date" in result.output
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("value", [
+    "2026-11-19",
+    "2026-11-19 10:00:00",
+    "2026-11-19T10:00Z",
+    "2026-11-19T10:00:00.123456+05:30",
+    "2026-11-19T10:00:00-03:30",
+])
+def test_rss_review_preserves_valid_publication_dates(tmp_path, value):
+    result = _run(tmp_path, _capture([_headline(publish_date=value)]), "--format", "json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["headlines"][0]["publish_date"] == value
+
+
 @pytest.mark.parametrize("command", ["rss-review", "rss-compare"])
 def test_saved_rss_rejects_excessive_json_nesting_without_partial_output(tmp_path, command):
     malformed = tmp_path / "nested.json"

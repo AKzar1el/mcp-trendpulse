@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import re
 from datetime import datetime
 
 from mcp_trendpulse.brief_audit import _csv_safe
@@ -15,6 +16,11 @@ from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
 
 MAX_RSS_EVIDENCE_BYTES = 1024 * 1024
 MAX_RSS_HEADLINES = 100
+_PUBLICATION_DATE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    r"(?:[T ](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?"
+    r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?)?"
+)
 
 
 def _text(value, field, *, max_length, optional=False):
@@ -29,6 +35,9 @@ def _date(value):
     if value is None or value == "":
         return None
     value = _text(value, "publish_date", max_length=64)
+    # fromisoformat alone accepts arbitrary separators and normalizes invalid offsets.
+    if _PUBLICATION_DATE.fullmatch(value) is None:
+        raise ValueError("Invalid saved RSS headline publish_date")
     try:
         datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
