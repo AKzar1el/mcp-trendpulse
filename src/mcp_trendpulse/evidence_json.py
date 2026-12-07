@@ -26,8 +26,24 @@ def _finite_float(value):
     return number
 
 
+def _validate_unicode(value):
+    # JSON escape sequences can introduce lone surrogates even in UTF-8 input.
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("Invalid Unicode surrogate in evidence JSON") from exc
+    elif isinstance(value, list):
+        for item in value:
+            _validate_unicode(item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _validate_unicode(key)
+            _validate_unicode(item)
+
+
 def load_evidence_json(raw: bytes, *, encoding: str = "utf-8"):
-    """Decode size-bounded evidence with unique keys and finite JSON numbers."""
+    """Decode size-bounded evidence with unique keys, finite numbers and valid Unicode."""
     text = raw.decode(encoding)
     depth = 0
     in_string = escaped = False
@@ -50,8 +66,10 @@ def load_evidence_json(raw: bytes, *, encoding: str = "utf-8"):
 
     # Keep decoder-specific recursion errors in the normal validation contract.
     try:
-        return json.loads(
+        data = json.loads(
             text, object_pairs_hook=_unique_keys, parse_constant=_invalid_constant, parse_float=_finite_float,
         )
+        _validate_unicode(data)
+        return data
     except RecursionError as exc:
         raise ValueError("Evidence exceeds supported JSON nesting depth") from exc
