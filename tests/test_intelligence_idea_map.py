@@ -1,8 +1,10 @@
 """Seedless product hypotheses and source-to-keyword provenance guardrails."""
 from __future__ import annotations
 
+import io
 import json
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -216,3 +218,55 @@ def test_cli_option_and_locally_supplied_keyword_evidence(tmp_path, monkeypatch)
     bad = runner.invoke(cli, ["intelligence", "discover", "--workflow-briefs", "--idea-map",
                               "--keyword-evidence-file", str(oversize)])
     assert bad.exit_code != 0
+
+
+@pytest.mark.parametrize(("payload", "error"), [
+    (b'{"keyword":"first","keyword":"second","market":"US","points":[]}', "Duplicate JSON key"),
+    (b'{"keyword":"term","market":"US","points":[{"value":1,"value":2}]}', "Duplicate JSON key"),
+    (b'{"keyword":"term","market":"US","points":[{"value":1e-9999}]}', "underflows to zero"),
+    (b'{"keyword":"term","market":"US","points":[],"source_note":"\\ud800"}', "Invalid Unicode surrogate"),
+    (b'[' * 65 + b'0' + b']' * 65, "nesting depth"),
+    (b'null', "Keyword evidence must be an object"),
+])
+def test_cli_rejects_ambiguous_keyword_evidence_before_discovery(tmp_path, monkeypatch, payload, error):
+    path = tmp_path / "keyword.json"
+    path.write_bytes(payload)
+
+    def unexpected_discovery(**kwargs):
+        pytest.fail("Invalid evidence must not reach discovery")
+
+    monkeypatch.setattr(discovery, "discover_current", unexpected_discovery)
+    result = CliRunner().invoke(cli, ["intelligence", "discover", "--workflow-briefs", "--idea-map",
+                                     "--keyword-evidence-file", str(path), "--execute"])
+    assert result.exit_code == 1, result.output
+    assert error in result.output
+
+
+@pytest.mark.parametrize("extra_bytes", [0, 1])
+def test_cli_bounds_keyword_evidence_read_if_file_grows(tmp_path, monkeypatch, extra_bytes):
+    path = tmp_path / "growing.json"
+    payload = b'{"keyword":"term","market":"US","points":[]}'
+    path.write_bytes(payload)
+    contents = payload.ljust(ideas.MAX_EVIDENCE_BYTES + extra_bytes, b" ")
+    original_open = Path.open
+    reads = []
+
+    class EvidenceReader(io.BytesIO):
+        def read(self, size=-1):
+            reads.append(size)
+            return super().read(size)
+
+    def open_evidence(self, *args, **kwargs):
+        if self == path:
+            return EvidenceReader(contents)
+        return original_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_evidence)
+    result = CliRunner().invoke(cli, ["intelligence", "discover", "--workflow-briefs", "--idea-map",
+                                     "--keyword-evidence-file", str(path)])
+    assert reads == [ideas.MAX_EVIDENCE_BYTES + 1]
+    if extra_bytes:
+        assert result.exit_code == 1
+        assert "Keyword evidence exceeds 64 KiB" in result.output
+    else:
+        assert result.exit_code == 0, result.output
