@@ -11,7 +11,7 @@ import sys
 from collections import defaultdict
 from contextlib import redirect_stdout
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import timezone
 from math import isfinite
 from pathlib import Path
 
@@ -1377,19 +1377,19 @@ def brief_pack(keywords, markets, timeframe, output_format, output_file, watch_e
 
 def _brief_observation_time(value):
     """Return UTC ordering time and a date- or timestamp-precision evidence label."""
+    from mcp_trendpulse.brief_review import parse_brief_observation_datetime
+
     text = str(value or "").strip()
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[T ].+)?", text):
-        return None
     try:
+        instant = parse_brief_observation_datetime(text)
         if len(text) == 10:
-            return datetime.fromisoformat(text).replace(tzinfo=timezone.utc), text
-        instant = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            return instant.replace(tzinfo=timezone.utc), text
         if instant.tzinfo is None:
             # Google may emit naive intraday labels: retain their unspecified zone in output.
             return instant.replace(tzinfo=timezone.utc), instant.isoformat()
         utc_instant = instant.astimezone(timezone.utc)
         return utc_instant, utc_instant.isoformat().replace("+00:00", "Z")
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 

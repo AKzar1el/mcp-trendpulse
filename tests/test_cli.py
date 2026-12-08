@@ -2313,6 +2313,53 @@ def _saved_mock_brief(tmp_path):
     return target
 
 
+@pytest.mark.parametrize("command", ["brief-review", "brief-compare", "brief-audit"])
+@pytest.mark.parametrize("field", ["latest_observation", "latest_complete_trends_point"])
+@pytest.mark.parametrize("value", ["2026-11-19T10:00:00+00:99", "2026-11-19T10:00:00-01:60"])
+def test_saved_brief_rejects_normalized_invalid_offsets(tmp_path, command, field, value):
+    before = _saved_mock_brief(tmp_path)
+    invalid = tmp_path / "invalid.json"
+    data = json.loads(before.read_text(encoding="utf-8"))
+    market = data["markets"][0]
+    record = market["keywords"][0] if field == "latest_observation" else market
+    record[field] = value
+    invalid.write_text(json.dumps(data), encoding="utf-8")
+    destination = tmp_path / "report.json"
+    if command == "brief-compare":
+        args = [command, "--before", str(before), "--after", str(invalid)]
+    else:
+        args = [command, "--evidence", str(invalid)]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [*args, "--format", "json", "--output-file", str(destination)])
+    assert result.exit_code == 1, result.output
+    assert "Invalid evidence observation date" in result.output
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("value", [
+    "2026-11-19T10:00:00+00:99",
+    "2026-11-19T10:00:00-01:60",
+    "2026-02-30T10:00:00Z",
+    "0001-01-01T00:00:00+01:00",
+    "9999-12-31T23:59:59-01:00",
+])
+def test_brief_observation_time_rejects_invalid_or_unrepresentable_dates(value):
+    assert cli_module._brief_observation_time(value) is None
+
+
+@pytest.mark.parametrize("value, label", [
+    ("2026-11-19", "2026-11-19"),
+    ("2026-11-19 10:00:00", "2026-11-19T10:00:00"),
+    ("2026-11-19T10:00Z", "2026-11-19T10:00:00Z"),
+    ("2026-11-19T10:00:00.123456+05:30", "2026-11-19T04:30:00.123456Z"),
+])
+def test_brief_observation_time_preserves_valid_date_precision(value, label):
+    from mcp_trendpulse.brief_review import _date_label
+
+    assert _date_label(value) == value
+    assert cli_module._brief_observation_time(value)[1] == label
+
+
 @pytest.mark.parametrize("alias_kind", ["same_path", "hardlink", "symlink"])
 def test_brief_compare_rejects_same_file_identity(tmp_path, alias_kind):
     before = _saved_mock_brief(tmp_path)

@@ -12,6 +12,11 @@ from mcp_trendpulse.evidence_json import load_evidence_json
 
 MAX_EVIDENCE_BYTES = 1024 * 1024
 _MARKET = re.compile(r"[A-Z]{2}(?:-[A-Z0-9]{1,6}){0,2}\Z")
+_OBSERVATION_DATE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    r"(?:[T ](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?"
+    r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?)?"
+)
 
 
 def _markdown_safe(value):
@@ -20,15 +25,20 @@ def _markdown_safe(value):
     return re.sub(r"([\\`*_{}\[\]()#+.!|~>-])", r"\\\1", text)
 
 
+def parse_brief_observation_datetime(value):
+    """Validate the observation shape before Python can normalize invalid offsets."""
+    if not isinstance(value, str) or _OBSERVATION_DATE.fullmatch(value) is None:
+        raise ValueError("Invalid evidence observation date")
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("Invalid evidence observation date") from exc
+
+
 def _date_label(value):
     if value is None:
         return "n/a"
-    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[T ].+)?", value):
-        raise ValueError("Invalid evidence observation date")
-    try:
-        datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise ValueError("Invalid evidence observation date") from exc
+    parse_brief_observation_datetime(value)
     return value
 
 
