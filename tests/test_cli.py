@@ -2706,6 +2706,30 @@ def test_brief_review_rejects_unpaired_surrogates_without_creating_report(tmp_pa
     assert not destination.exists()
 
 
+@pytest.mark.parametrize("control", ["\x00", "\x1b", "\t", "\r", "\n", "\x7f", "\x85", "\u2028", "\u2029"])
+@pytest.mark.parametrize("command", ["brief-review", "brief-compare", "brief-audit"])
+def test_brief_commands_reject_control_characters_in_keyword_labels(tmp_path, command, control):
+    evidence = _saved_mock_brief(tmp_path)
+    data = json.loads(evidence.read_text(encoding="utf-8"))
+    for market in data["markets"]:
+        market["keywords"][0]["keyword"] = f"AI{control}query"
+    evidence.write_text(json.dumps(data), encoding="utf-8")
+    other = tmp_path / "other.json"
+    other.write_bytes(evidence.read_bytes())
+    destination = tmp_path / "report.txt"
+    if command == "brief-review":
+        args = [command, "--evidence", str(evidence), "--format", "checklist"]
+    elif command == "brief-compare":
+        args = [command, "--before", str(evidence), "--after", str(other), "--format", "keyword-csv"]
+    else:
+        args = [command, "--evidence", str(evidence), "--format", "markdown"]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("provider called")):
+        result = CliRunner().invoke(cli_module.cli, [*args, "--output-file", str(destination)])
+    assert result.exit_code == 1, result.output
+    assert "Invalid keyword label" in result.output
+    assert not destination.exists()
+
+
 def test_brief_review_checklist_names_missing_primary_keywords_offline(tmp_path):
     target = _saved_mock_brief(tmp_path)
     saved = json.loads(target.read_text(encoding="utf-8"))
