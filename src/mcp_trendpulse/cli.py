@@ -496,7 +496,7 @@ def keyword(keyword, period, max_results, no_nlp, headlines_only, headline_forma
         if save_json_dir is not None:
             raise click.UsageError("--save-json-dir is not supported with --headlines-only.")
         items = asyncio.run(get_provider_set().news.get_rss_headlines_by_keyword(keyword=keyword, period=period, max_results=max_results))
-        print_rss_headlines(items, output_format=headline_format, output_file=output_file)
+        print_rss_headlines(items, output_format=headline_format, output_file=output_file, max_results=max_results)
         if headline_format == "text":
             click.echo(f"Found {len(items)} RSS headlines for keyword '{keyword}'.")
         return
@@ -534,7 +534,7 @@ def location(location, period, max_results, no_nlp, headlines_only, headline_for
         if save_json_dir is not None:
             raise click.UsageError("--save-json-dir is not supported with --headlines-only.")
         items = asyncio.run(get_provider_set().news.get_rss_headlines_by_location(location=location, period=period, max_results=max_results))
-        print_rss_headlines(items, output_format=headline_format, output_file=output_file)
+        print_rss_headlines(items, output_format=headline_format, output_file=output_file, max_results=max_results)
         if headline_format == "text":
             click.echo(f"Found {len(items)} RSS headlines for location '{location}'.")
         return
@@ -572,7 +572,7 @@ def topic(topic, period, max_results, no_nlp, headlines_only, headline_format, o
         if save_json_dir is not None:
             raise click.UsageError("--save-json-dir is not supported with --headlines-only.")
         items = asyncio.run(get_provider_set().news.get_rss_headlines_by_topic(topic=topic, period=period, max_results=max_results))
-        print_rss_headlines(items, output_format=headline_format, output_file=output_file)
+        print_rss_headlines(items, output_format=headline_format, output_file=output_file, max_results=max_results)
         if headline_format == "text":
             click.echo(f"Found {len(items)} RSS headlines for topic '{topic}'.")
         return
@@ -633,7 +633,7 @@ def top(period, max_results, no_nlp, headlines_only, headline_format, output_fil
         if save_json_dir is not None:
             raise click.UsageError("--save-json-dir is not supported with --headlines-only.")
         items = asyncio.run(get_provider_set().news.get_rss_headlines_for_top_news(period=period, max_results=max_results))
-        print_rss_headlines(items, output_format=headline_format, output_file=output_file)
+        print_rss_headlines(items, output_format=headline_format, output_file=output_file, max_results=max_results)
         if headline_format == "text":
             click.echo(f"Found {len(items)} RSS headlines for top news.")
         return
@@ -667,7 +667,7 @@ def site(site, period, max_results, no_nlp, headlines_only, headline_format, out
         items = asyncio.run(get_provider_set().news.get_rss_headlines_by_site(
             site=site, period=period, max_results=max_results,
         ))
-        print_rss_headlines(items, output_format=headline_format, output_file=output_file)
+        print_rss_headlines(items, output_format=headline_format, output_file=output_file, max_results=max_results)
         if headline_format == "text":
             click.echo(f"Found {len(items)} RSS headlines for site '{site}'.")
         return
@@ -1502,10 +1502,12 @@ def _safe_terminal_text(value, *, multiline=False):
     return "".join(rendered)
 
 
-def print_rss_headlines(items, *, output_format="text", output_file=None):
+def print_rss_headlines(items, *, output_format="text", output_file=None, max_results=GOOGLE_NEWS_MAX_RESULTS):
     """Emit genuine RSS metadata without treating headlines as full articles."""
     if not isinstance(items, (list, tuple)):
         raise click.ClickException("Invalid RSS headline result collection.")
+    if len(items) > max_results:
+        raise click.ClickException(f"RSS headline result exceeds requested limit ({max_results}).")
     headlines = []
     for item in items:
         if not isinstance(item, dict):

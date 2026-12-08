@@ -2077,6 +2077,53 @@ def test_cli_rss_rejects_malformed_result_collection(malformed):
     assert "schema_version" not in result.output
 
 
+@pytest.mark.parametrize("command, method", [
+    (["keyword", "python"], "get_rss_headlines_by_keyword"),
+    (["location", "London"], "get_rss_headlines_by_location"),
+    (["topic", "TECHNOLOGY"], "get_rss_headlines_by_topic"),
+    (["top"], "get_rss_headlines_for_top_news"),
+    (["site", "bbc.com"], "get_rss_headlines_by_site"),
+])
+@pytest.mark.parametrize("output_format, save_file", [
+    ("text", False), ("json", False), ("csv", False), ("json", True), ("csv", True),
+])
+def test_cli_rss_rejects_results_above_requested_limit(tmp_path, command, method, output_format, save_file):
+    rows = [
+        {"title": f"Headline {index}", "url": f"https://news.google.com/rss/articles/item{index}",
+         "publish_date": "2026-11-19", "meta_site_name": "Publisher",
+         "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"}}
+        for index in range(2)
+    ]
+    provider = AsyncMock(return_value=rows)
+    destination = tmp_path / f"headlines.{output_format}"
+    args = [*command, "--headlines-only", "--max-results", "1", "--format", output_format]
+    if save_file:
+        args.extend(["--output-file", str(destination)])
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(**{method: provider})
+    )):
+        result = CliRunner().invoke(cli_module.cli, args)
+    assert result.exit_code == 1
+    assert "Error: RSS headline result exceeds requested limit (1)." in result.output
+    assert result.stdout == ""
+    assert not destination.exists()
+    assert provider.await_args.kwargs["max_results"] == 1
+
+
+def test_cli_rss_accepts_result_at_requested_limit():
+    row = {"title": "Headline", "url": "https://news.google.com/rss/articles/item",
+           "publish_date": "2026-11-19", "meta_site_name": "Publisher",
+           "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"}}
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[row]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, [
+            "top", "--headlines-only", "--max-results", "1", "--format", "json",
+        ])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["count"] == 1
+
+
 @pytest.mark.parametrize("field", ["title", "url", "publish_date", "meta_site_name"])
 @pytest.mark.parametrize("output_format, save_file", [
     ("text", False), ("json", False), ("csv", False), ("json", True), ("csv", True),
