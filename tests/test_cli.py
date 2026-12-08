@@ -42,7 +42,7 @@ class _SimulatedTTY(io.StringIO):
 
 
 @pytest.mark.parametrize("tty", [False, True])
-@pytest.mark.parametrize("field", ["title", "url", "meta_site_name", "publish_date"])
+@pytest.mark.parametrize("field", ["title", "meta_site_name", "publish_date"])
 def test_rss_text_cannot_emit_terminal_controls_or_forged_labels(field, tty):
     injected = "safe\x1b[2J\r\b\nPublisher: forged\x9b31m\x1b]0;fake\x07"
     item = {
@@ -2149,6 +2149,36 @@ def test_cli_rss_rejects_invalid_unicode_before_output(tmp_path, field, output_f
     assert not destination.exists()
 
 
+@pytest.mark.parametrize("output_format, save_file", [
+    ("text", False), ("json", False), ("csv", False), ("json", True), ("csv", True),
+])
+@pytest.mark.parametrize("invalid_url", [
+    "", "https://example.com/rss/articles/item", "http://news.google.com/rss/articles/item",
+    "https://news.google.com@evil.example/rss/articles/item", "https://news.google.com/rss/a",
+    "https://news.google.com/rss/articles/item\x1b[2J", "https://news.google.com/rss/articles/item#fragment",
+    "https://news.google.com/rss/articles/" + "a" * 2048,
+])
+def test_cli_rss_rejects_invalid_url_provenance_before_output(tmp_path, invalid_url, output_format, save_file):
+    valid = {
+        "title": "Valid headline", "url": "https://news.google.com/rss/articles/valid?hl=en-US",
+        "publish_date": "2026-11-19", "meta_site_name": "Publisher",
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    invalid = {**valid, "url": invalid_url}
+    destination = tmp_path / f"headlines.{output_format}"
+    args = ["top", "--headlines-only", "--format", output_format]
+    if save_file:
+        args.extend(["--output-file", str(destination)])
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[valid, invalid]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, args)
+    assert result.exit_code == 1
+    assert "Error: Invalid RSS headline URL" in result.output
+    assert result.stdout == ""
+    assert not destination.exists()
+
+
 @pytest.mark.parametrize(
     ("command", "method"),
     [
@@ -2161,7 +2191,7 @@ def test_cli_rss_rejects_invalid_unicode_before_output(tmp_path, field, output_f
 )
 def test_cli_rss_csv_spreadsheet_safe_metadata_only(command, method):
     headline = {
-        "title": " \t=HYPERLINK(\"https://example.com\")", "url": "https://news.google.com/rss/a",
+        "title": " \t=HYPERLINK(\"https://example.com\")", "url": "https://news.google.com/rss/articles/a",
         "meta_site_name": "+Unsafe publisher", "publish_date": "2026-10-25T09:00:00+00:00",
         "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
         "summary": "forbidden article summary", "text": "forbidden article text",
@@ -2216,7 +2246,7 @@ def test_cli_rss_csv_empty_result_has_header_and_no_footer():
 
 def test_cli_rss_csv_rejects_unlabeled_evidence_without_partial_output():
     valid = {
-        "title": "Valid", "url": "https://news.google.com/rss/a", "publish_date": "2026-10-25",
+        "title": "Valid", "url": "https://news.google.com/rss/articles/a", "publish_date": "2026-10-25",
         "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
     }
     invalid = {**valid, "meta_data": {"content_level": "article_full", "source": "google_news_rss"}}
@@ -2340,7 +2370,7 @@ def test_cli_rss_output_file_rejects_missing_parent_before_provider(tmp_path):
 
 def test_cli_rss_output_file_invalid_evidence_never_creates_partial_file(tmp_path):
     valid = {
-        "title": "Valid", "url": "https://news.google.com/rss/a", "publish_date": "2026-11-19",
+        "title": "Valid", "url": "https://news.google.com/rss/articles/a", "publish_date": "2026-11-19",
         "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
     }
     invalid = {**valid, "meta_data": {"content_level": "article_full", "source": "google_news_rss"}}
