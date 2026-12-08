@@ -2077,6 +2077,31 @@ def test_cli_rss_rejects_malformed_result_collection(malformed):
     assert "schema_version" not in result.output
 
 
+@pytest.mark.parametrize("field", ["title", "url", "publish_date", "meta_site_name"])
+@pytest.mark.parametrize("output_format, save_file", [
+    ("text", False), ("json", False), ("csv", False), ("json", True), ("csv", True),
+])
+def test_cli_rss_rejects_invalid_unicode_before_output(tmp_path, field, output_format, save_file):
+    valid = {
+        "title": "Valid headline", "url": "https://news.google.com/rss/articles/valid",
+        "publish_date": "2026-11-19", "meta_site_name": "Publisher",
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    invalid = {**valid, field: "invalid\ud800"}
+    destination = tmp_path / f"headlines.{output_format}"
+    args = ["top", "--headlines-only", "--format", output_format]
+    if save_file:
+        args.extend(["--output-file", str(destination)])
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[valid, invalid]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, args)
+    assert result.exit_code == 1
+    assert "Error: Invalid RSS headline Unicode" in result.output
+    assert "Valid headline" not in result.output
+    assert not destination.exists()
+
+
 @pytest.mark.parametrize(
     ("command", "method"),
     [

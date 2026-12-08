@@ -1526,6 +1526,13 @@ def print_rss_headlines(items, *, output_format="text", output_file=None):
         if (any(not isinstance(headline[key], str) for key in ("title", "url", "publish_date"))
                 or (headline["publisher"] is not None and not isinstance(headline["publisher"], str))):
             raise click.ClickException("Invalid RSS headline metadata.")
+        # Reject lone surrogates before emitting any row or opening an export file.
+        try:
+            for value in headline.values():
+                if value is not None:
+                    value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise click.ClickException("Invalid RSS headline Unicode.") from exc
         headlines.append(headline)
     if output_format == "json":
         document = json.dumps({
