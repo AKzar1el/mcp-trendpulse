@@ -4,7 +4,9 @@ import hashlib
 import html
 import io
 import json
+import os
 import re
+import stat
 import sys
 from collections import defaultdict
 from contextlib import redirect_stdout
@@ -226,9 +228,19 @@ def watch_remove(rule_id):
 def _read_watch_evidence(path: Path) -> bytes:
     from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES
 
-    # Enforce the limit on the read itself, even if the file grows concurrently.
-    with path.open("rb") as handle:
-        payload = handle.read(MAX_EVIDENCE_BYTES + 1)
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError("Evidence must be a regular file")
+    # On POSIX, nonblocking open also avoids hanging if a file is replaced by a FIFO.
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Evidence must be a regular file")
+        # Bound the read itself, even if the file grows concurrently.
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            payload = handle.read(MAX_EVIDENCE_BYTES + 1)
+    finally:
+        os.close(fd)
     if len(payload) > MAX_EVIDENCE_BYTES:
         raise ValueError("Evidence file exceeds 256 KiB")
     return payload
