@@ -2,8 +2,28 @@
 
 import json
 import math
+import os
+import stat
+from contextlib import contextmanager
 
 MAX_JSON_NESTING = 64
+
+
+@contextmanager
+def open_regular_evidence(path):
+    """Open evidence without blocking on a FIFO and validate the actual descriptor."""
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError("Evidence must be a regular file")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        file_stat = os.fstat(fd)
+        if not stat.S_ISREG(file_stat.st_mode):
+            raise ValueError("Evidence must be a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            yield handle, file_stat
+    finally:
+        os.close(fd)
 
 
 def _unique_keys(pairs):
