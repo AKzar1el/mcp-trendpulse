@@ -837,13 +837,14 @@ def rss_compare(older, newer, comparison_format, output_file, contains, sort_url
     from mcp_trendpulse.rss_compare import compare_saved_rss_headlines
     from mcp_trendpulse.rss_review import MAX_RSS_EVIDENCE_BYTES
 
-    if older == newer or older.resolve() == newer.resolve():
-        raise click.ClickException("RSS comparison requires two distinct captures.")
     if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
         raise click.ClickException("RSS comparison destination must be a new file in an existing directory.")
     try:
         if older.is_symlink() or newer.is_symlink():
             raise ValueError("Symbolic-link RSS evidence is not supported")
+        # Compare filesystem identity, not path spelling (hard links and case-sensitive directories).
+        if older.samefile(newer):
+            raise click.ClickException("RSS comparison requires two distinct captures.")
         with older.open("rb") as handle:
             older_raw = handle.read(MAX_RSS_EVIDENCE_BYTES + 1)
         with newer.open("rb") as handle:
