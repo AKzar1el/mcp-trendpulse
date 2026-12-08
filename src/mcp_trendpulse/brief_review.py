@@ -156,8 +156,14 @@ def review_saved_brief(raw, *, output_format="text", as_of=None, max_age_days=No
                 raise ValueError("Malformed keyword record")
             if not {"keyword", "latest_index", "latest_observation", "growth_3m_pct", "growth_1y_pct"} <= set(item):
                 raise ValueError("Missing keyword evidence fields")
-            keyword = item["keyword"].strip()
-            if not keyword or len(keyword) > 200:
+            raw_keyword = item["keyword"]
+            keyword = raw_keyword.strip()
+            # Keep evidence labels single-line and safe for terminal and report output.
+            if not keyword or len(keyword) > 200 or any(
+                ord(character) < 32 or 0x7F <= ord(character) <= 0x9F
+                or ord(character) in (0x2028, 0x2029)
+                for character in raw_keyword
+            ):
                 raise ValueError("Invalid keyword label")
             names.append(keyword.casefold())
             valid = _is_number(item.get("latest_index"), interest=True)
