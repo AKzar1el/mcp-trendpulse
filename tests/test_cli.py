@@ -2,6 +2,8 @@ import csv
 import errno
 import io
 import json
+import os
+import stat
 import sys
 from contextlib import redirect_stdout
 from datetime import date, timedelta
@@ -2346,6 +2348,86 @@ def test_brief_compare_accepts_distinct_files_with_identical_content(tmp_path):
         ])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["source_authenticated"] is False
+
+
+@pytest.mark.parametrize("command,position", [
+    ("brief-review", 0), ("brief-compare", 0), ("brief-compare", 1),
+    ("brief-audit", 0), ("brief-audit", 1),
+])
+@pytest.mark.parametrize("replace_after_stat", [False, True])
+def test_brief_cli_rejects_nonregular_evidence(tmp_path, monkeypatch, command, position, replace_after_stat):
+    first = _saved_mock_brief(tmp_path)
+    second = tmp_path / "second.json"
+    second.write_bytes(first.read_bytes())
+    target = (first, second)[position]
+    destination = tmp_path / "report.json"
+    original_stat = Path.stat
+    original_open = os.open
+    opened = []
+    read_fd, write_fd = os.pipe()
+    os.close(write_fd)
+
+    def evidence_stat(path, *args, **kwargs):
+        if path == target and not replace_after_stat:
+            return SimpleNamespace(st_mode=stat.S_IFIFO)
+        return original_stat(path, *args, **kwargs)
+
+    def open_evidence(path, flags, *args, **kwargs):
+        if os.fspath(path) == str(target):
+            assert replace_after_stat, "Nonregular evidence must not be opened"
+            if hasattr(os, "O_NONBLOCK"):
+                assert flags & os.O_NONBLOCK
+            fd = os.dup(read_fd)
+            opened.append(fd)
+            return fd
+        return original_open(path, flags, *args, **kwargs)
+
+    if command == "brief-review":
+        args = [command, "--evidence", str(first)]
+    elif command == "brief-compare":
+        args = [command, "--before", str(first), "--after", str(second)]
+    else:
+        args = [command, "--evidence", str(first), "--evidence", str(second)]
+    try:
+        monkeypatch.setattr(Path, "stat", evidence_stat)
+        monkeypatch.setattr(os, "open", open_evidence)
+        with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+            result = CliRunner().invoke(cli_module.cli, [*args, "--output-file", str(destination)])
+        assert result.exit_code == 1, result.output
+        assert "Evidence must be a regular file" in result.output
+        assert len(opened) == int(replace_after_stat)
+        for fd in opened:
+            with pytest.raises(OSError):
+                os.fstat(fd)
+        assert not destination.exists()
+    finally:
+        os.close(read_fd)
+
+
+@pytest.mark.parametrize("command", ["brief-compare", "brief-audit"])
+def test_brief_cli_rejects_alias_introduced_at_open(tmp_path, monkeypatch, command):
+    first = _saved_mock_brief(tmp_path)
+    second = tmp_path / "second.json"
+    second.write_bytes(first.read_bytes())
+    destination = tmp_path / "report.json"
+    original_open = os.open
+
+    def open_evidence(path, flags, *args, **kwargs):
+        if os.fspath(path) == str(second):
+            path = first
+        return original_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", open_evidence)
+    if command == "brief-compare":
+        args = [command, "--before", str(first), "--after", str(second)]
+        expected = "two distinct evidence files"
+    else:
+        args = [command, "--evidence", str(first), "--evidence", str(second)]
+        expected = "Duplicate evidence file"
+    result = CliRunner().invoke(cli_module.cli, [*args, "--output-file", str(destination)])
+    assert result.exit_code == 1, result.output
+    assert expected in result.output
+    assert not destination.exists()
 
 
 def test_brief_review_freshness_flags_stale_primary_evidence_offline(tmp_path):

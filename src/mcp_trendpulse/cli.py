@@ -714,9 +714,10 @@ def _save_new_brief_report(destination, report, *, kind, label="Demand Brief"):
 def brief_review(evidence, review_format, output_file, as_of, max_age_days):
     """Review primary evidence coverage and incomplete markets from a saved JSON file."""
     from mcp_trendpulse.brief_review import MAX_EVIDENCE_BYTES, review_saved_brief
+    from mcp_trendpulse.evidence_json import open_regular_evidence
 
     try:
-        with evidence.open("rb") as handle:
+        with open_regular_evidence(evidence) as (handle, _):
             raw = handle.read(MAX_EVIDENCE_BYTES + 1)
         report, needs_attention = review_saved_brief(
             raw, output_format=review_format, as_of=as_of, max_age_days=max_age_days
@@ -743,17 +744,20 @@ def brief_review(evidence, review_format, output_file, as_of, max_age_days):
 def brief_compare(before_path, after_path, compare_format, output_file, as_of, max_age_days):
     """Compare two compatible saved evidence files without querying providers."""
     from mcp_trendpulse.brief_review import MAX_EVIDENCE_BYTES, compare_saved_briefs
+    from mcp_trendpulse.evidence_json import open_regular_evidence
 
     if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
         raise click.ClickException("Comparison destination must be a new file in an existing directory.")
     try:
-        # Reject aliases of one capture without conflating distinct files with identical bytes.
-        if before_path.samefile(after_path):
-            raise ValueError("Demand Brief comparison requires two distinct evidence files")
-        with before_path.open("rb") as handle:
-            before_raw = handle.read(MAX_EVIDENCE_BYTES + 1)
-        with after_path.open("rb") as handle:
-            after_raw = handle.read(MAX_EVIDENCE_BYTES + 1)
+        with (
+            open_regular_evidence(before_path) as (before_handle, before_stat),
+            open_regular_evidence(after_path) as (after_handle, after_stat),
+        ):
+            # Compare the opened captures, not potentially replaced pathnames.
+            if os.path.samestat(before_stat, after_stat):
+                raise ValueError("Demand Brief comparison requires two distinct evidence files")
+            before_raw = before_handle.read(MAX_EVIDENCE_BYTES + 1)
+            after_raw = after_handle.read(MAX_EVIDENCE_BYTES + 1)
         report, needs_attention = compare_saved_briefs(
             before_raw, after_raw, output_format=compare_format,
             as_of=as_of, max_age_days=max_age_days,
