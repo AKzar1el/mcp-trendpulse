@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import io
 import json
+from contextlib import contextmanager
 from datetime import date, timedelta
-from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 
+from mcp_trendpulse import evidence_json
 from mcp_trendpulse import intelligence_discovery as discovery
 from mcp_trendpulse import intelligence_idea_map as ideas
 from mcp_trendpulse.cli import cli
@@ -248,7 +249,7 @@ def test_cli_bounds_keyword_evidence_read_if_file_grows(tmp_path, monkeypatch, e
     payload = b'{"keyword":"term","market":"US","points":[]}'
     path.write_bytes(payload)
     contents = payload.ljust(ideas.MAX_EVIDENCE_BYTES + extra_bytes, b" ")
-    original_open = Path.open
+    original_open = evidence_json.open_regular_evidence
     reads = []
 
     class EvidenceReader(io.BytesIO):
@@ -256,12 +257,16 @@ def test_cli_bounds_keyword_evidence_read_if_file_grows(tmp_path, monkeypatch, e
             reads.append(size)
             return super().read(size)
 
-    def open_evidence(self, *args, **kwargs):
-        if self == path:
-            return EvidenceReader(contents)
-        return original_open(self, *args, **kwargs)
+    @contextmanager
+    def open_evidence(candidate):
+        with original_open(candidate) as (handle, file_stat):
+            if candidate == path:
+                with EvidenceReader(contents) as reader:
+                    yield reader, file_stat
+            else:
+                yield handle, file_stat
 
-    monkeypatch.setattr(Path, "open", open_evidence)
+    monkeypatch.setattr(evidence_json, "open_regular_evidence", open_evidence)
     result = CliRunner().invoke(cli, ["intelligence", "discover", "--workflow-briefs", "--idea-map",
                                      "--keyword-evidence-file", str(path)])
     assert reads == [ideas.MAX_EVIDENCE_BYTES + 1]
