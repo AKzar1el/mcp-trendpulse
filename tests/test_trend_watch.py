@@ -3,10 +3,13 @@
 import csv
 import io
 import json
+import os
+import stat
 from datetime import date, timedelta
 from pathlib import Path
 from threading import Barrier
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
@@ -27,6 +30,59 @@ def evidence(keyword, market, scores, *, partial_last=False):
 
 
 @pytest.mark.parametrize("command", ["evaluate", "preview-all", "backtest"])
+@pytest.mark.parametrize("replace_after_stat", [False, True])
+def test_watch_cli_rejects_nonregular_evidence(tmp_path, monkeypatch, command, replace_after_stat):
+    monkeypatch.setenv("TRENDPULSE_WATCH_DIR", str(tmp_path))
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword="AI", market="US", window=2)
+    path = tmp_path / "evidence.json"
+    path.write_bytes(evidence(rule.keyword, rule.market, [10, 10, 40, 60]))
+    original_stat = Path.stat
+    original_open = os.open
+    opened = []
+    read_fd, write_fd = os.pipe()
+    os.close(write_fd)
+
+    def evidence_stat(file_path, *args, **kwargs):
+        if file_path == path and not replace_after_stat:
+            return SimpleNamespace(st_mode=stat.S_IFIFO)
+        return original_stat(file_path, *args, **kwargs)
+
+    def open_evidence(file_path, flags, *args, **kwargs):
+        if os.fspath(file_path) == str(path):
+            assert replace_after_stat, "Non-regular paths must be rejected before opening"
+            if hasattr(os, "O_NONBLOCK"):
+                assert flags & os.O_NONBLOCK
+            fd = os.dup(read_fd)
+            opened.append(fd)
+            return fd
+        return original_open(file_path, flags, *args, **kwargs)
+
+    try:
+        monkeypatch.setattr(Path, "stat", evidence_stat)
+        monkeypatch.setattr(os, "open", open_evidence)
+        args = ["watch", command, "--evidence", str(path)]
+        if command != "preview-all":
+            args.extend(["--id", rule.id])
+        if command != "evaluate":
+            output = tmp_path / "report.json"
+            args.extend(["--output-file", str(output)])
+        result = CliRunner().invoke(cli, args)
+
+        assert result.exit_code == 1, result.output
+        assert "Evidence must be a regular file" in result.output
+        assert len(opened) == int(replace_after_stat)
+        for fd in opened:
+            with pytest.raises(OSError):
+                os.fstat(fd)
+        assert store.get(rule.id).last_alert_date is None
+        if command != "evaluate":
+            assert not output.exists()
+    finally:
+        os.close(read_fd)
+
+
+@pytest.mark.parametrize("command", ["evaluate", "preview-all", "backtest"])
 @pytest.mark.parametrize("extra_bytes", [0, 1])
 def test_watch_cli_bounds_evidence_read_even_if_file_grows(tmp_path, monkeypatch, command, extra_bytes):
     monkeypatch.setenv("TRENDPULSE_WATCH_DIR", str(tmp_path))
@@ -35,9 +91,9 @@ def test_watch_cli_bounds_evidence_read_even_if_file_grows(tmp_path, monkeypatch
     payload = evidence(rule.keyword, rule.market, [10, 10, 40, 60])
     path = tmp_path / "growing.json"
     path.write_bytes(payload)
-    # Simulate a stream that grows after the filesystem size was checked.
+    # Simulate a regular file that grows after its descriptor was checked.
     contents = payload.ljust(MAX_EVIDENCE_BYTES + extra_bytes, b" ")
-    original_open = Path.open
+    original_fdopen = os.fdopen
     reads = []
 
     class EvidenceReader(io.BytesIO):
@@ -45,12 +101,12 @@ def test_watch_cli_bounds_evidence_read_even_if_file_grows(tmp_path, monkeypatch
             reads.append(size)
             return super().read(size)
 
-    def open_file(file_path, *args, **kwargs):
-        if file_path == path:
+    def open_file(fd, *args, **kwargs):
+        if os.path.samestat(os.fstat(fd), path.stat()):
             return EvidenceReader(contents)
-        return original_open(file_path, *args, **kwargs)
+        return original_fdopen(fd, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", open_file)
+    monkeypatch.setattr(os, "fdopen", open_file)
     args = ["watch", command, "--evidence", str(path)]
     if command != "preview-all":
         args.extend(["--id", rule.id])

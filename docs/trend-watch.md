@@ -64,7 +64,8 @@ the operator's responsibility.
 The data must be one market and one term, chronologically sorted, with valid
 ISO dates and normalized scores 0–100. Rows marked `isPartial: true` are
 excluded. Scores must be JSON numbers, not quoted numeric strings or booleans,
-including on partial rows. Maximum size 256 KiB / 520 observations. Never treat interest
+including on partial rows. Watch CLI evidence must be a regular file, not a
+pipe or device. Maximum size 256 KiB / 520 observations. Never treat interest
 scores as absolute keyword volumes. Keep normalization and timeframe
 consistent across both comparison windows.
 
