@@ -2898,6 +2898,32 @@ def test_brief_review_partial_growth_failure_does_not_hide_primary_evidence(tmp_
     assert "NEEDS HUMAN REVIEW" in result.output
 
 
+@pytest.mark.parametrize("command", ["brief-review", "brief-compare", "brief-audit"])
+def test_saved_brief_rejects_growth_failure_without_market_record(tmp_path, command):
+    good = _saved_mock_brief(tmp_path)
+    data = json.loads(good.read_text(encoding="utf-8"))
+    data["markets"] = [market for market in data["markets"] if market["market"] != "GB"]
+    data["incomplete"] = True
+    data["failed_markets"] = [{
+        "market": "GB", "component": "growth", "code": "timeout",
+        "retryable": True, "message": "secondary provider failure",
+    }]
+    malformed = tmp_path / "orphan-growth.json"
+    malformed.write_text(json.dumps(data), encoding="utf-8")
+    destination = tmp_path / "report.json"
+    if command == "brief-review":
+        args = [command, "--evidence", str(malformed)]
+    elif command == "brief-compare":
+        args = [command, "--before", str(good), "--after", str(malformed)]
+    else:
+        args = [command, "--evidence", str(good), "--evidence", str(malformed)]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [*args, "--format", "json", "--output-file", str(destination)])
+    assert result.exit_code == 1, result.output
+    assert "growth failure requires a market record" in result.output.lower()
+    assert not destination.exists()
+
+
 @pytest.mark.parametrize("corruption", ["version", "missing", "boolean", "nan", "duplicate"])
 def test_brief_review_rejects_malformed_saved_evidence_without_provider_calls(tmp_path, corruption):
     target = _saved_mock_brief(tmp_path)

@@ -244,6 +244,8 @@ def review_saved_brief(raw, *, output_format="text", as_of=None, max_age_days=No
             lines.append(f"  {label}: {status} primary observation {observed_at} (age {days} day(s))")
     for name, failure in errors.items():
         if name not in seen:
+            if failure.get("component") == "growth":
+                raise ValueError("Growth failure requires a market record")
             lines.append(f"{name}: no market evidence; failure {failure['code']} (not ready)")
     if len(seen | set(errors)) > 2:
         raise ValueError("Demand Brief exceeds two-market scope")
