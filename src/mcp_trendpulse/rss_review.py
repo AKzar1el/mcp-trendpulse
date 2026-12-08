@@ -10,7 +10,7 @@ from mcp_trendpulse.brief_audit import _csv_safe
 from mcp_trendpulse.brief_review import _markdown_safe
 from mcp_trendpulse.evidence_json import load_evidence_json
 from mcp_trendpulse.rss_evidence_validation import (
-    RSS_PUBLISHER_MAX_LENGTH, RSS_TITLE_MAX_LENGTH, RSS_URL_MAX_LENGTH, is_valid_rss_text,
+    RSS_DATE_MAX_LENGTH, RSS_PUBLISHER_MAX_LENGTH, RSS_TITLE_MAX_LENGTH, RSS_URL_MAX_LENGTH, is_valid_rss_text,
 )
 from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
 
@@ -34,7 +34,7 @@ def _text(value, field, *, max_length, optional=False):
 def _date(value):
     if value is None or value == "":
         return None
-    value = _text(value, "publish_date", max_length=64)
+    value = _text(value, "publish_date", max_length=RSS_DATE_MAX_LENGTH)
     # fromisoformat alone accepts arbitrary separators and normalizes invalid offsets.
     if _PUBLICATION_DATE.fullmatch(value) is None:
         raise ValueError("Invalid saved RSS headline publish_date")

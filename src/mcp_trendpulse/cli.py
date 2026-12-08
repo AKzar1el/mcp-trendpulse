@@ -18,7 +18,9 @@ from pathlib import Path
 import click
 from mcp_trendpulse.config import GOOGLE_NEWS_MAX_RESULTS, load_environment
 from mcp_trendpulse.errors import ProviderError, ProviderErrorCode
-from mcp_trendpulse.rss_evidence_validation import RSS_URL_MAX_LENGTH
+from mcp_trendpulse.rss_evidence_validation import (
+    RSS_DATE_MAX_LENGTH, RSS_PUBLISHER_MAX_LENGTH, RSS_TITLE_MAX_LENGTH, RSS_URL_MAX_LENGTH,
+)
 from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
 # Delay heavyweight news/browser/NLP imports until a CLI command needs them.
 # Click help text preserves the underlying news API documentation.
@@ -1539,6 +1541,10 @@ def print_rss_headlines(items, *, output_format="text", output_file=None, max_re
             raise click.ClickException("Invalid RSS headline Unicode.") from exc
         if len(headline["url"]) > RSS_URL_MAX_LENGTH or not is_google_news_rss_url(headline["url"]):
             raise click.ClickException("Invalid RSS headline URL.")
+        if (not headline["title"].strip() or len(headline["title"]) > RSS_TITLE_MAX_LENGTH
+                or len(headline["publisher"] or "") > RSS_PUBLISHER_MAX_LENGTH
+                or len(headline["publish_date"]) > RSS_DATE_MAX_LENGTH):
+            raise click.ClickException("Invalid RSS headline text bounds.")
         headlines.append(headline)
     if output_format == "json":
         document = json.dumps({

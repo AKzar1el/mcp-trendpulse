@@ -2179,6 +2179,49 @@ def test_cli_rss_rejects_invalid_url_provenance_before_output(tmp_path, invalid_
     assert not destination.exists()
 
 
+@pytest.mark.parametrize("output_format, save_file", [
+    ("text", False), ("json", False), ("csv", False), ("json", True), ("csv", True),
+])
+@pytest.mark.parametrize("field, value", [
+    ("title", "x" * 501), ("title", " \t "), ("meta_site_name", "x" * 201),
+    ("publish_date", "x" * 65),
+])
+def test_cli_rss_rejects_unbounded_metadata_before_output(tmp_path, field, value, output_format, save_file):
+    valid = {
+        "title": "Valid headline", "url": "https://news.google.com/rss/articles/valid",
+        "publish_date": "2026-11-19", "meta_site_name": "Publisher",
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    invalid = {**valid, field: value}
+    destination = tmp_path / f"headlines.{output_format}"
+    args = ["top", "--headlines-only", "--format", output_format]
+    if save_file:
+        args.extend(["--output-file", str(destination)])
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[valid, invalid]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, args)
+    assert result.exit_code == 1
+    assert "Error: Invalid RSS headline text bounds" in result.output
+    assert result.stdout == ""
+    assert not destination.exists()
+
+
+def test_cli_rss_accepts_metadata_at_text_bounds():
+    row = {
+        "title": "x" * 500, "url": "https://news.google.com/rss/articles/valid",
+        "publish_date": "2026-11-19", "meta_site_name": "x" * 200,
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[row]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, ["top", "--headlines-only", "--format", "json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["headlines"][0]["title"] == row["title"]
+    assert json.loads(result.stdout)["headlines"][0]["publisher"] == row["meta_site_name"]
+
+
 @pytest.mark.parametrize(
     ("command", "method"),
     [
