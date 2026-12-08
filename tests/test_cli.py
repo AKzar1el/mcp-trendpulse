@@ -2311,6 +2311,43 @@ def _saved_mock_brief(tmp_path):
     return target
 
 
+@pytest.mark.parametrize("alias_kind", ["same_path", "hardlink", "symlink"])
+def test_brief_compare_rejects_same_file_identity(tmp_path, alias_kind):
+    before = _saved_mock_brief(tmp_path)
+    original = before.read_bytes()
+    after = before if alias_kind == "same_path" else tmp_path / "alias.json"
+    if alias_kind != "same_path":
+        try:
+            if alias_kind == "hardlink":
+                after.hardlink_to(before)
+            else:
+                after.symlink_to(before)
+        except (OSError, NotImplementedError):
+            pytest.skip(f"filesystem does not support {alias_kind}")
+    destination = tmp_path / "report.json"
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [
+            "brief-compare", "--before", str(before), "--after", str(after),
+            "--format", "json", "--output-file", str(destination),
+        ])
+    assert result.exit_code == 1, result.output
+    assert "two distinct evidence files" in result.output
+    assert not destination.exists()
+    assert before.read_bytes() == after.read_bytes() == original
+
+
+def test_brief_compare_accepts_distinct_files_with_identical_content(tmp_path):
+    before = _saved_mock_brief(tmp_path)
+    after = tmp_path / "after.json"
+    after.write_bytes(before.read_bytes())
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [
+            "brief-compare", "--before", str(before), "--after", str(after), "--format", "json",
+        ])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["source_authenticated"] is False
+
+
 def test_brief_review_freshness_flags_stale_primary_evidence_offline(tmp_path):
     evidence = _saved_mock_brief(tmp_path)
     with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
