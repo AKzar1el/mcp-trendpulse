@@ -215,6 +215,45 @@ def test_rss_compare_duplicate_capture_marks_review_needed(tmp_path):
     assert report["summary"]["still_seen"] == 1
 
 
+def test_rss_compare_rejects_hardlinked_capture_without_report(tmp_path):
+    original = tmp_path / "older.json"
+    alias = tmp_path / "newer.json"
+    original.write_text(json.dumps(_capture(_item("Shared", "a"))), encoding="utf-8")
+    try:
+        alias.hardlink_to(original)
+    except (OSError, NotImplementedError):
+        pytest.skip("filesystem does not support hard links")
+    destination = tmp_path / "report.json"
+    result = CliRunner().invoke(cli, [
+        "rss-compare", "--older", str(original), "--newer", str(alias),
+        "--format", "json", "--output-file", str(destination),
+    ])
+    assert result.exit_code == 1, result.output
+    assert "two distinct captures" in result.output
+    assert not destination.exists()
+
+
+def test_rss_compare_accepts_distinct_files_with_identical_content(tmp_path):
+    capture = _capture(_item("Shared", "a"))
+    result = _compare(tmp_path, capture, capture, "--format", "json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["summary"]["still_seen"] == 1
+
+
+def test_rss_compare_accepts_distinct_case_sensitive_paths(tmp_path):
+    older = tmp_path / "Capture.json"
+    newer = tmp_path / "capture.json"
+    older.write_text(json.dumps(_capture(_item("Older", "a"))), encoding="utf-8")
+    if newer.exists():
+        pytest.skip("filesystem is case-insensitive")
+    newer.write_text(json.dumps(_capture(_item("Newer", "b"))), encoding="utf-8")
+    result = CliRunner().invoke(cli, [
+        "rss-compare", "--older", str(older), "--newer", str(newer), "--format", "json",
+    ])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["summary"]["newly_seen"] == 1
+
+
 def test_rss_compare_rejects_invalid_capture_without_partial_report(tmp_path):
     result = _compare(tmp_path, _capture(_item("Valid", "a")),
                       _capture(_item("Unsafe", "c", url="javascript:alert(1)")),
