@@ -3,6 +3,7 @@
 RSS_TITLE_MAX_LENGTH = 500
 RSS_PUBLISHER_MAX_LENGTH = 200
 RSS_URL_MAX_LENGTH = 2048
+RSS_DATE_MAX_LENGTH = 64
 
 
 def is_valid_rss_text(value: object, *, max_length: int) -> bool:
