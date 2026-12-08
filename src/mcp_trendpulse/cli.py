@@ -735,6 +735,9 @@ def brief_compare(before_path, after_path, compare_format, output_file, as_of, m
     if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
         raise click.ClickException("Comparison destination must be a new file in an existing directory.")
     try:
+        # Reject aliases of one capture without conflating distinct files with identical bytes.
+        if before_path.samefile(after_path):
+            raise ValueError("Demand Brief comparison requires two distinct evidence files")
         with before_path.open("rb") as handle:
             before_raw = handle.read(MAX_EVIDENCE_BYTES + 1)
         with after_path.open("rb") as handle:
