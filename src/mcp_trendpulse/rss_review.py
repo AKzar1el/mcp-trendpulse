@@ -3,24 +3,18 @@
 import csv
 import io
 import json
-import re
-from datetime import datetime
 
 from mcp_trendpulse.brief_audit import _csv_safe
 from mcp_trendpulse.brief_review import _markdown_safe
 from mcp_trendpulse.evidence_json import load_evidence_json
 from mcp_trendpulse.rss_evidence_validation import (
-    RSS_DATE_MAX_LENGTH, RSS_PUBLISHER_MAX_LENGTH, RSS_TITLE_MAX_LENGTH, RSS_URL_MAX_LENGTH, is_valid_rss_text,
+    RSS_PUBLISHER_MAX_LENGTH, RSS_TITLE_MAX_LENGTH, RSS_URL_MAX_LENGTH,
+    is_valid_rss_publication_date, is_valid_rss_text,
 )
 from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
 
 MAX_RSS_EVIDENCE_BYTES = 1024 * 1024
 MAX_RSS_HEADLINES = 100
-_PUBLICATION_DATE = re.compile(
-    r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
-    r"(?:[T ](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?"
-    r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?)?"
-)
 
 
 def _text(value, field, *, max_length, optional=False):
@@ -34,14 +28,8 @@ def _text(value, field, *, max_length, optional=False):
 def _date(value):
     if value is None or value == "":
         return None
-    value = _text(value, "publish_date", max_length=RSS_DATE_MAX_LENGTH)
-    # fromisoformat alone accepts arbitrary separators and normalizes invalid offsets.
-    if _PUBLICATION_DATE.fullmatch(value) is None:
+    if not is_valid_rss_publication_date(value):
         raise ValueError("Invalid saved RSS headline publish_date")
-    try:
-        datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise ValueError("Invalid saved RSS headline publish_date") from exc
     return value
 
 

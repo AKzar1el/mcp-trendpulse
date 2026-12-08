@@ -10,6 +10,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+from click import ClickException
 from click.testing import CliRunner
 import pytest
 from types import SimpleNamespace
@@ -52,6 +53,12 @@ def test_rss_text_cannot_emit_terminal_controls_or_forged_labels(field, tty):
     }
     item[field] = injected
     output = _SimulatedTTY() if tty else io.StringIO()
+    if field == "publish_date":
+        # Invalid dates now fail before any terminal output is emitted.
+        with redirect_stdout(output), pytest.raises(ClickException, match="Invalid RSS headline publication date"):
+            cli_module.print_rss_headlines([item], output_format="text")
+        assert output.getvalue() == ""
+        return
     with redirect_stdout(output):
         cli_module.print_rss_headlines([item], output_format="text")
     rendered = output.getvalue()
@@ -2220,6 +2227,54 @@ def test_cli_rss_accepts_metadata_at_text_bounds():
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["headlines"][0]["title"] == row["title"]
     assert json.loads(result.stdout)["headlines"][0]["publisher"] == row["meta_site_name"]
+
+
+@pytest.mark.parametrize("output_format, save_file", [
+    ("text", False), ("json", False), ("csv", False), ("json", True), ("csv", True),
+])
+@pytest.mark.parametrize("date", [
+    "not a date", "2026-02-30", "2026-11-19T24:00:00Z",
+    "2026-11-19T12:00:00+01:60", "2026-11-19\n",
+])
+def test_cli_rss_rejects_malformed_publication_date(tmp_path, date, output_format, save_file):
+    valid = {
+        "title": "Valid headline", "url": "https://news.google.com/rss/articles/valid",
+        "publish_date": "2026-11-19", "meta_site_name": "Publisher",
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    invalid = {**valid, "publish_date": date}
+    destination = tmp_path / f"headlines.{output_format}"
+    args = ["top", "--headlines-only", "--format", output_format]
+    if save_file:
+        args.extend(["--output-file", str(destination)])
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[valid, invalid]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, args)
+    assert result.exit_code == 1
+    assert "Error: Invalid RSS headline publication date" in result.output
+    assert result.stdout == ""
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("date", ["", "2024-02-29", "2026-11-19T12:00:00.123456789Z",
+                                  "2026-11-19 12:00-03:30"])
+def test_cli_rss_publication_date_round_trips_to_offline_review(date):
+    from mcp_trendpulse.rss_review import review_saved_rss_headlines
+
+    row = {
+        "title": "Valid headline", "url": "https://news.google.com/rss/articles/valid",
+        "publish_date": date, "meta_site_name": "Publisher",
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[row]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, ["top", "--headlines-only", "--format", "json"])
+    assert result.exit_code == 0, result.output
+    report, needs_attention = review_saved_rss_headlines(result.stdout.encode("utf-8"), output_format="json")
+    assert json.loads(report)["headlines"][0]["publish_date"] == (date or None)
+    assert needs_attention is (date == "")
 
 
 @pytest.mark.parametrize(

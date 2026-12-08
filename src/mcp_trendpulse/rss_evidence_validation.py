@@ -1,9 +1,18 @@
 """Shared text boundaries for live and saved Google News RSS evidence."""
 
+import re
+from datetime import datetime
+
 RSS_TITLE_MAX_LENGTH = 500
 RSS_PUBLISHER_MAX_LENGTH = 200
 RSS_URL_MAX_LENGTH = 2048
 RSS_DATE_MAX_LENGTH = 64
+
+_PUBLICATION_DATE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    r"(?:[T ](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?"
+    r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?)?"
+)
 
 
 def is_valid_rss_text(value: object, *, max_length: int) -> bool:
@@ -16,3 +25,17 @@ def is_valid_rss_text(value: object, *, max_length: int) -> bool:
         or 0xD800 <= ord(character) <= 0xDFFF
         for character in value
     )
+
+
+def is_valid_rss_publication_date(value: object) -> bool:
+    """Validate a nonmissing date without normalizing its supplied representation."""
+    if not isinstance(value, str) or not is_valid_rss_text(value, max_length=RSS_DATE_MAX_LENGTH):
+        return False
+    # fromisoformat alone accepts arbitrary separators and normalizes invalid offsets.
+    if _PUBLICATION_DATE.fullmatch(value) is None:
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
