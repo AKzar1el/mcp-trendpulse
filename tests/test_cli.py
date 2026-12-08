@@ -2191,6 +2191,7 @@ def test_cli_rss_rejects_invalid_url_provenance_before_output(tmp_path, invalid_
 ])
 @pytest.mark.parametrize("field, value", [
     ("title", "x" * 501), ("title", " \t "), ("meta_site_name", "x" * 201),
+    ("meta_site_name", "   "), ("meta_site_name", "\u00a0\t"),
     ("publish_date", "x" * 65),
 ])
 def test_cli_rss_rejects_unbounded_metadata_before_output(tmp_path, field, value, output_format, save_file):
@@ -2227,6 +2228,26 @@ def test_cli_rss_accepts_metadata_at_text_bounds():
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["headlines"][0]["title"] == row["title"]
     assert json.loads(result.stdout)["headlines"][0]["publisher"] == row["meta_site_name"]
+
+
+@pytest.mark.parametrize("publisher", [None, "", " Example News ", "\u65b0\u95fb"])
+def test_cli_rss_publisher_round_trips_to_offline_review(publisher):
+    from mcp_trendpulse.rss_review import review_saved_rss_headlines
+
+    row = {
+        "title": "Valid headline", "url": "https://news.google.com/rss/articles/valid",
+        "publish_date": "2026-11-19", "meta_site_name": publisher,
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[row]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, ["top", "--headlines-only", "--format", "json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["headlines"][0]["publisher"] == publisher
+    report, needs_attention = review_saved_rss_headlines(result.stdout.encode("utf-8"), output_format="json")
+    assert json.loads(report)["headlines"][0]["publisher"] == (publisher or None)
+    assert needs_attention is (not publisher)
 
 
 @pytest.mark.parametrize("output_format, save_file", [

@@ -1543,6 +1543,7 @@ def print_rss_headlines(items, *, output_format="text", output_file=None, max_re
         if len(headline["url"]) > RSS_URL_MAX_LENGTH or not is_google_news_rss_url(headline["url"]):
             raise click.ClickException("Invalid RSS headline URL.")
         if (not headline["title"].strip() or len(headline["title"]) > RSS_TITLE_MAX_LENGTH
+                or (headline["publisher"] and not headline["publisher"].strip())
                 or len(headline["publisher"] or "") > RSS_PUBLISHER_MAX_LENGTH
                 or len(headline["publish_date"]) > RSS_DATE_MAX_LENGTH):
             raise click.ClickException("Invalid RSS headline text bounds.")
