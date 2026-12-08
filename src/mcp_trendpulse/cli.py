@@ -815,6 +815,7 @@ def brief_audit(evidence_paths, audit_format, output_file, as_of, max_age_days):
               help="Show unverified publisher-label counts on unique saved headlines in scope.")
 def rss_review(evidence, review_format, output_file, contains, publisher_breakdown):
     """Review exact-URL duplicates, missing metadata and evidence limitations offline."""
+    from mcp_trendpulse.evidence_json import open_regular_evidence
     from mcp_trendpulse.rss_review import MAX_RSS_EVIDENCE_BYTES, review_saved_rss_headlines
 
     if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
@@ -822,7 +823,7 @@ def rss_review(evidence, review_format, output_file, contains, publisher_breakdo
     try:
         if evidence.is_symlink():
             raise ValueError("Symbolic-link RSS evidence is not supported")
-        with evidence.open("rb") as handle:
+        with open_regular_evidence(evidence) as (handle, _):
             raw = handle.read(MAX_RSS_EVIDENCE_BYTES + 1)
         report, needs_attention = review_saved_rss_headlines(
             raw, output_format=review_format, contains=contains,
@@ -853,6 +854,7 @@ def rss_review(evidence, review_format, output_file, contains, publisher_breakdo
               help="Save report as a new UTF-8 file without overwriting.")
 def rss_compare(older, newer, comparison_format, output_file, contains, sort_url, show_retitles, publisher_breakdown):
     """Compare exact saved Google News URLs without a network or provider request."""
+    from mcp_trendpulse.evidence_json import open_regular_evidence
     from mcp_trendpulse.rss_compare import compare_saved_rss_headlines
     from mcp_trendpulse.rss_review import MAX_RSS_EVIDENCE_BYTES
 
@@ -861,13 +863,15 @@ def rss_compare(older, newer, comparison_format, output_file, contains, sort_url
     try:
         if older.is_symlink() or newer.is_symlink():
             raise ValueError("Symbolic-link RSS evidence is not supported")
-        # Compare filesystem identity, not path spelling (hard links and case-sensitive directories).
-        if older.samefile(newer):
-            raise click.ClickException("RSS comparison requires two distinct captures.")
-        with older.open("rb") as handle:
-            older_raw = handle.read(MAX_RSS_EVIDENCE_BYTES + 1)
-        with newer.open("rb") as handle:
-            newer_raw = handle.read(MAX_RSS_EVIDENCE_BYTES + 1)
+        with (
+            open_regular_evidence(older) as (older_handle, older_stat),
+            open_regular_evidence(newer) as (newer_handle, newer_stat),
+        ):
+            # Compare the opened captures, not potentially replaced pathnames.
+            if os.path.samestat(older_stat, newer_stat):
+                raise click.ClickException("RSS comparison requires two distinct captures.")
+            older_raw = older_handle.read(MAX_RSS_EVIDENCE_BYTES + 1)
+            newer_raw = newer_handle.read(MAX_RSS_EVIDENCE_BYTES + 1)
         report, needs_attention = compare_saved_rss_headlines(
             older_raw, newer_raw, output_format=comparison_format, contains=contains,
             sort_url=sort_url, show_retitles=show_retitles, publisher_breakdown=publisher_breakdown)
