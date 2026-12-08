@@ -1504,21 +1504,29 @@ def _safe_terminal_text(value, *, multiline=False):
 
 def print_rss_headlines(items, *, output_format="text", output_file=None):
     """Emit genuine RSS metadata without treating headlines as full articles."""
+    if not isinstance(items, (list, tuple)):
+        raise click.ClickException("Invalid RSS headline result collection.")
     headlines = []
     for item in items:
+        if not isinstance(item, dict):
+            raise click.ClickException("Invalid RSS headline metadata.")
         meta = item.get("meta_data") or {}
         if (not isinstance(meta, dict)
                 or meta.get("content_level") != "rss_headline_only"
                 or meta.get("source") != "google_news_rss"):
             raise click.ClickException("Unexpected RSS headline evidence level.")
         try:
-            headlines.append({
+            headline = {
                 "title": item["title"], "url": item["url"],
                 "publisher": item.get("meta_site_name"),
                 "publish_date": item["publish_date"],
-            })
+            }
         except KeyError as exc:
             raise click.ClickException("RSS headline missing required metadata.") from exc
+        if (any(not isinstance(headline[key], str) for key in ("title", "url", "publish_date"))
+                or (headline["publisher"] is not None and not isinstance(headline["publisher"], str))):
+            raise click.ClickException("Invalid RSS headline metadata.")
+        headlines.append(headline)
     if output_format == "json":
         document = json.dumps({
             "schema_version": 1, "source": "google_news_rss",

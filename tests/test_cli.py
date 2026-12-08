@@ -2046,6 +2046,37 @@ def test_cli_rss_json_rejects_mixed_unlabeled_evidence_without_partial_document(
     assert "schema_version" not in result.output
 
 
+@pytest.mark.parametrize("output_format", ["text", "json", "csv"])
+@pytest.mark.parametrize("malformed", [None, [], {"title": False}, {"url": []},
+                                      {"publish_date": {}}, {"meta_site_name": 42}],
+                         ids=["null-row", "list-row", "title", "url", "date", "publisher"])
+def test_cli_rss_rejects_malformed_rows_before_output(output_format, malformed):
+    valid = {
+        "title": "Valid headline", "url": "https://news.google.com/rss/articles/valid",
+        "publish_date": "2026-11-19", "meta_site_name": "Publisher",
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    invalid = {**valid, **malformed} if isinstance(malformed, dict) else malformed
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[valid, invalid]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, ["top", "--headlines-only", "--format", output_format])
+    assert result.exit_code == 1
+    assert "Error: Invalid RSS headline metadata" in result.output
+    assert "Valid headline" not in result.output
+
+
+@pytest.mark.parametrize("malformed", [None, {}, "not a result list"])
+def test_cli_rss_rejects_malformed_result_collection(malformed):
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=malformed))
+    )):
+        result = CliRunner().invoke(cli_module.cli, ["top", "--headlines-only", "--format", "json"])
+    assert result.exit_code == 1
+    assert "Error: Invalid RSS headline result collection" in result.output
+    assert "schema_version" not in result.output
+
+
 @pytest.mark.parametrize(
     ("command", "method"),
     [
