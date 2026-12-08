@@ -1,6 +1,7 @@
 """The offline decoder depth limit does not depend on interpreter recursion behavior."""
 
 import json
+import sys
 
 import pytest
 
@@ -63,6 +64,31 @@ def test_json_preserves_exact_zero_and_representable_subnormal_numbers():
     assert load_evidence_json(b'[0e-9999, -0.0E-9999, 3e-324, -5e-324, "1e-9999"]') == [
         0.0, -0.0, 5e-324, -5e-324, "1e-9999",
     ]
+
+
+@pytest.mark.parametrize("sign", [b"", b"-"])
+def test_json_rejects_oversized_integers_even_when_interpreter_guard_is_disabled(sign):
+    original_limit = sys.get_int_max_str_digits()
+    try:
+        sys.set_int_max_str_digits(0)
+        literal = sign + b"9" * 4301
+        with pytest.raises(ValueError, match="integer.*digits"):
+            load_evidence_json(b'{"metadata":{"value":' + literal + b'}}')
+    finally:
+        sys.set_int_max_str_digits(original_limit)
+
+
+def test_json_preserves_integer_boundary_and_large_numeric_strings():
+    original_limit = sys.get_int_max_str_digits()
+    try:
+        sys.set_int_max_str_digits(0)
+        digits = b"9" * 4300
+        assert load_evidence_json(digits) == int(digits)
+        assert load_evidence_json(b"-" + digits) == -int(digits)
+        assert load_evidence_json(b'"' + digits + b'9"') == (digits + b"9").decode()
+        assert sys.get_int_max_str_digits() == 0
+    finally:
+        sys.set_int_max_str_digits(original_limit)
 
 
 @pytest.mark.parametrize("payload", [
