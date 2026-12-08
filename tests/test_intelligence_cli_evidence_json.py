@@ -1,6 +1,8 @@
 """Offline intelligence commands must reject ambiguous JSON before analysis."""
 
 import json
+import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -123,3 +125,55 @@ def test_remaining_offline_commands_validate_before_analysis(
         assert result.exit_code == 1, (payload[:80], result.output)
         assert result.output.startswith("Error:")
         assert not calls
+
+
+FILE_CASES = [
+    ([command], "--input") for command, _, _ in CASES
+] + [
+    (args, option) for args, option, *_ in REMAINING_CASES
+] + [(["discover", "--idea-map"], "--keyword-evidence-file")]
+
+
+@pytest.mark.parametrize("args, option", FILE_CASES)
+@pytest.mark.parametrize("replace_after_stat", [False, True])
+def test_offline_commands_reject_nonregular_evidence(tmp_path, monkeypatch, args, option, replace_after_stat):
+    target = tmp_path / "evidence.json"
+    target.write_bytes(b"{}")
+    original_stat, original_open = Path.stat, os.open
+    opened = []
+    read_fd, write_fd = os.pipe()
+    os.close(write_fd)
+
+    def evidence_stat(path, *args, **kwargs):
+        if path == target and not replace_after_stat:
+            values = list(original_stat(path, *args, **kwargs))
+            values[0] = stat.S_IFIFO
+            return os.stat_result(values)
+        return original_stat(path, *args, **kwargs)
+
+    def open_evidence(path, flags, *args, **kwargs):
+        if os.fspath(path) == str(target):
+            assert replace_after_stat, "Nonregular evidence must not be opened"
+            if hasattr(os, "O_NONBLOCK"):
+                assert flags & os.O_NONBLOCK
+            fd = os.dup(read_fd)
+            opened.append(fd)
+            return fd
+        return original_open(path, flags, *args, **kwargs)
+
+    def reject_decode(*args, **kwargs):
+        pytest.fail("Nonregular evidence must not reach the JSON decoder")
+
+    try:
+        monkeypatch.setattr(Path, "stat", evidence_stat)
+        monkeypatch.setattr(os, "open", open_evidence)
+        monkeypatch.setattr("mcp_trendpulse.evidence_json.load_evidence_json", reject_decode)
+        result = CliRunner().invoke(cli, ["intelligence", *args, option, str(target)])
+        assert result.exit_code == 1, result.output
+        assert result.output.startswith("Error:")
+        assert len(opened) == int(replace_after_stat)
+        for fd in opened:
+            with pytest.raises(OSError):
+                os.fstat(fd)
+    finally:
+        os.close(read_fd)
