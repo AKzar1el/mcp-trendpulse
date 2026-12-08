@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
-from mcp_trendpulse.intelligence_core import BudgetCache, collect, plan_source
+from mcp_trendpulse.intelligence_core import (
+    TRANSIENT_FAILURE_CACHE_TTL, BudgetCache, collect, plan_source,
+)
 
 CASES = (
     ("gdelt_latest", {"limit": 2}),
@@ -48,30 +51,29 @@ def main() -> int:
         "TRENDPULSE_INTEL_CACHE_DIR", "/tmp/trendpulse-live-contract-cache"))
     cache = BudgetCache(root)
     checks = []
+    retry_available = True
     for source, params in CASES:
         try:
             plan = plan_source(source, **params)
-            out = collect(plan, cache=cache, fetch=True,
-                          timeout=25 if source in {"worldbank", "ecb", "lever", "eurostat"} else 10)
-            if out.get("status") == "unavailable" and out.get("reason") in {
+            timeout = 25 if source in {"worldbank", "ecb", "lever", "eurostat"} else 10
+            out = collect(plan, cache=cache, fetch=True, timeout=timeout)
+            reprobe = None
+            if retry_available and out.get("status") == "unavailable" and out.get("reason") in {
                 "URLError", "TimeoutError"
             }:
-                # One diagnostic re-probe in CI only; production collection has
-                # no automatic retry and all attempts are locally budgeted.
-                # Do not retry 429/403 or unexpected response schemas.
-                import time
-
-                time.sleep(1)
-                out = collect(
-                    plan, cache=cache, fetch=True,
-                    timeout=25 if source in {"worldbank", "ecb", "eurostat"} else 10,
-                )
-                print(json.dumps({
-                    "source": source,
-                    "diagnostic_reprobe": True,
+                # Bound the entire CI run to one extra attempt. Let the cached
+                # failure expire naturally; the collector still enforces quota,
+                # cooldown and locking. Never retry HTTP errors or bad schemas.
+                retry_available = False
+                initial_reason = out["reason"]
+                time.sleep(TRANSIENT_FAILURE_CACHE_TTL + 1)
+                out = collect(plan, cache=cache, fetch=True, timeout=timeout)
+                reprobe = {
+                    "initial_reason": initial_reason,
                     "status": out.get("status"),
                     "reason": out.get("reason"),
-                }), flush=True)
+                    "cache_hit": out.get("cache_hit"),
+                }
             item = {
                 "source": source,
                 "status": out.get("status"),
@@ -81,6 +83,8 @@ def main() -> int:
                 "source_url": plan.url,
                 "source_documentation": plan.docs,
             }
+            if reprobe is not None:
+                item["diagnostic_reprobe"] = reprobe
         except (ValueError, OSError) as exc:
             item = {"source": source, "status": "exception", "reason": type(exc).__name__,
                     "detail": str(exc)[:150]}
