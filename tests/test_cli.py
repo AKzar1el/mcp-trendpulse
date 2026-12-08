@@ -1762,13 +1762,16 @@ def test_brief_pack_does_not_treat_invalid_dates_as_latest_observations():
 
 @pytest.mark.parametrize("output_format", ["json", "markdown"])
 @pytest.mark.parametrize("allow_partial", [False, True])
-def test_brief_pack_uses_latest_valid_index_not_later_invalid_value(output_format, allow_partial):
+@pytest.mark.parametrize("invalid_value", [101, 10**400, -(10**400)], ids=["range", "overflow", "negative-overflow"])
+def test_brief_pack_uses_latest_valid_index_not_later_invalid_value(output_format, allow_partial, invalid_value):
     providers = FakeBriefProviders()
     providers.trends.get_trends = AsyncMock(return_value=[
         {"date": "2026-11-14", "keyword": "ChatGPT", "value": 75},
-        {"date": "2026-11-15", "keyword": "ChatGPT", "value": 101},
+        {"date": "2026-11-15", "keyword": "ChatGPT", "value": invalid_value},
     ])
-    providers.trends.get_growth = AsyncMock(return_value=[])
+    providers.trends.get_growth = AsyncMock(return_value=[
+        {"keyword": "ChatGPT", "growth": {"3M": 10**400, "1Y": -(10**400)}},
+    ])
     args = [
         "brief-pack", "--keyword", "ChatGPT", "--market", "US",
         "--timeframe", "today 5-y", "--format", output_format,
@@ -1784,6 +1787,8 @@ def test_brief_pack_uses_latest_valid_index_not_later_invalid_value(output_forma
         assert evidence["markets"][0]["latest_complete_trends_point"] == "2026-11-14"
         assert evidence["markets"][0]["keywords"][0]["latest_index"] == 75.0
         assert evidence["markets"][0]["keywords"][0]["latest_observation"] == "2026-11-14"
+        assert evidence["markets"][0]["keywords"][0]["growth_3m_pct"] is None
+        assert evidence["markets"][0]["keywords"][0]["growth_1y_pct"] is None
         assert any(
             "Excluded 1 Trends observation with invalid relative-interest indices" in warning
             for warning in evidence["markets"][0]["warnings"]
