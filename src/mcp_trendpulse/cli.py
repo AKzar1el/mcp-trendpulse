@@ -20,6 +20,7 @@ from mcp_trendpulse.config import GOOGLE_NEWS_MAX_RESULTS, load_environment
 from mcp_trendpulse.errors import ProviderError, ProviderErrorCode
 from mcp_trendpulse.rss_evidence_validation import (
     RSS_DATE_MAX_LENGTH, RSS_PUBLISHER_MAX_LENGTH, RSS_TITLE_MAX_LENGTH, RSS_URL_MAX_LENGTH,
+    is_valid_rss_publication_date,
 )
 from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
 # Delay heavyweight news/browser/NLP imports until a CLI command needs them.
@@ -1545,6 +1546,8 @@ def print_rss_headlines(items, *, output_format="text", output_file=None, max_re
                 or len(headline["publisher"] or "") > RSS_PUBLISHER_MAX_LENGTH
                 or len(headline["publish_date"]) > RSS_DATE_MAX_LENGTH):
             raise click.ClickException("Invalid RSS headline text bounds.")
+        if headline["publish_date"] and not is_valid_rss_publication_date(headline["publish_date"]):
+            raise click.ClickException("Invalid RSS headline publication date.")
         headlines.append(headline)
     if output_format == "json":
         document = json.dumps({
