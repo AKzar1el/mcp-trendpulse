@@ -1458,7 +1458,7 @@ def _brief_number(value, *, interest=False):
         return None
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not isfinite(number) or (interest and not 0 <= number <= 100):
         return None
