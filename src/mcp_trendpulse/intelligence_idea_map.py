@@ -166,9 +166,12 @@ def _validate_trend_evidence(value: Any) -> dict[str, Any] | None:
         raise ValueError("Keyword evidence exceeds 64 KiB")
     if set(value) - {"keyword", "market", "points", "source_note"}:
         raise ValueError("Unknown keyword evidence fields")
-    keyword = _keyword(value.get("keyword"))
+    # Source-derived hypotheses may be normalized, but supplied evidence must
+    # retain its original term so normalization cannot create a false match.
+    keyword = value.get("keyword")
     market = value.get("market")
-    if (not keyword or not isinstance(market, str)
+    if (not isinstance(keyword, str) or not keyword.strip() or len(keyword) > 200
+            or not isinstance(market, str)
             or re.fullmatch(r"[A-Z]{2}", market) is None):
         raise ValueError("Keyword evidence requires exact term and ISO market")
     # Reuse the existing no-network validated local watch evidence parser.
