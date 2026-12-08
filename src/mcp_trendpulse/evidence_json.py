@@ -7,6 +7,7 @@ import stat
 from contextlib import contextmanager
 
 MAX_JSON_NESTING = 64
+MAX_JSON_INTEGER_DIGITS = 4300
 
 
 @contextmanager
@@ -39,6 +40,13 @@ def _invalid_constant(value):
     raise ValueError(f"Invalid JSON numeric constant: {value}")
 
 
+def _bounded_int(value):
+    # Keep the normal Python conversion ceiling even if the host disables it.
+    if len(value) - int(value.startswith("-")) > MAX_JSON_INTEGER_DIGITS:
+        raise ValueError("Evidence integer exceeds supported number of digits")
+    return int(value)
+
+
 def _finite_float(value):
     number = float(value)
     if not math.isfinite(number):
@@ -66,7 +74,7 @@ def _validate_unicode(value):
 
 
 def load_evidence_json(raw: bytes, *, encoding: str = "utf-8"):
-    """Decode size-bounded evidence with unique keys, finite numbers and valid Unicode."""
+    """Decode size-bounded evidence with unique keys, bounded numbers and valid Unicode."""
     text = raw.decode(encoding)
     depth = 0
     in_string = escaped = False
@@ -91,6 +99,7 @@ def load_evidence_json(raw: bytes, *, encoding: str = "utf-8"):
     try:
         data = json.loads(
             text, object_pairs_hook=_unique_keys, parse_constant=_invalid_constant, parse_float=_finite_float,
+            parse_int=_bounded_int,
         )
         _validate_unicode(data)
         return data
