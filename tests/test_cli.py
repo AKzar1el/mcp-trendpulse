@@ -3408,6 +3408,63 @@ def test_brief_compare_rejects_incompatible_snapshot_scopes(tmp_path, mismatch):
     assert "not comparable" in result.output.lower()
 
 
+@pytest.mark.parametrize("mismatch", [False, True])
+def test_brief_compare_checks_keyword_scope_across_disjoint_partial_markets(tmp_path, mismatch):
+    before = _saved_mock_brief(tmp_path)
+    after = tmp_path / "after.json"
+    original = json.loads(before.read_text(encoding="utf-8"))
+    for path, observed_market, failed_market in [(before, "US", "GB"), (after, "GB", "US")]:
+        evidence = json.loads(json.dumps(original))
+        evidence["markets"] = [market for market in evidence["markets"] if market["market"] == observed_market]
+        evidence["failed_markets"] = [{
+            "market": failed_market, "code": "provider_timeout", "retryable": True, "message": "timeout",
+        }]
+        evidence["incomplete"] = True
+        if path == after:
+            evidence["markets"][0]["keywords"][0]["keyword"] = "Different phrase" if mismatch else " CHATGPT "
+            evidence["markets"][0]["keywords"].reverse()
+        path.write_text(json.dumps(evidence), encoding="utf-8")
+    originals = before.read_bytes(), after.read_bytes()
+    destination = tmp_path / "report.json"
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [
+            "brief-compare", "--before", str(before), "--after", str(after),
+            "--format", "json", "--output-file", str(destination),
+        ])
+    if mismatch:
+        assert result.exit_code == 1, result.output
+        assert "keyword scope differs" in result.output.lower()
+        assert not destination.exists()
+    else:
+        assert result.exit_code == 2, result.output
+        report = json.loads(destination.read_text(encoding="utf-8"))
+        assert {market["market"] for market in report["markets"]} == {"US", "GB"}
+        assert all(market["primary_coverage_change"] is None for market in report["markets"])
+        assert report["needs_human_review"] is True
+    assert (before.read_bytes(), after.read_bytes()) == originals
+
+
+def test_brief_compare_preserves_unknown_keyword_scope_for_failure_only_snapshot(tmp_path):
+    after = _saved_mock_brief(tmp_path)
+    before = tmp_path / "before.json"
+    evidence = json.loads(after.read_text(encoding="utf-8"))
+    evidence["failed_markets"] = [
+        {"market": market["market"], "code": "provider_timeout", "retryable": True, "message": "timeout"}
+        for market in evidence["markets"]
+    ]
+    evidence["markets"] = []
+    evidence["incomplete"] = True
+    before.write_text(json.dumps(evidence), encoding="utf-8")
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [
+            "brief-compare", "--before", str(before), "--after", str(after), "--format", "json",
+        ])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    assert all(market["primary_coverage_change"] is None for market in report["markets"])
+    assert any("failure-only snapshot cannot establish keyword scope" in caveat for caveat in report["caveats"])
+
+
 def test_brief_compare_rejects_oversized_snapshot_and_invalid_duplicate_json(tmp_path):
     from mcp_trendpulse.brief_review import MAX_EVIDENCE_BYTES
 

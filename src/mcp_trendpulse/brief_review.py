@@ -453,18 +453,17 @@ def compare_saved_briefs(before_raw, after_raw, *, output_format="text", as_of=N
     if before_scope != after_scope:
         raise ValueError("Snapshots not comparable: market scope differs")
 
-    def keywords_by_market(document):
-        return {
-            market["market"]: {word["keyword"].strip().casefold() for word in market["keywords"]}
-            for market in document["markets"]
-        }
+    def keyword_scope(document):
+        # Review already enforces a single keyword set across all observed markets.
+        # A failure-only snapshot cannot establish a keyword scope.
+        if not document["markets"]:
+            return None
+        return {word["keyword"].strip().casefold() for word in document["markets"][0]["keywords"]}
 
-    before_keywords = keywords_by_market(before_data)
-    after_keywords = keywords_by_market(after_data)
-    for market in before_scope:
-        if market in before_keywords and market in after_keywords:
-            if before_keywords[market] != after_keywords[market]:
-                raise ValueError(f"Snapshots not comparable: keyword scope differs in {market}")
+    before_keywords = keyword_scope(before_data)
+    after_keywords = keyword_scope(after_data)
+    if before_keywords is not None and after_keywords is not None and before_keywords != after_keywords:
+        raise ValueError("Snapshots not comparable: keyword scope differs")
 
     source_markets = [
         {market["market"]: market for market in document["markets"]}
@@ -526,7 +525,7 @@ def compare_saved_briefs(before_raw, after_raw, *, output_format="text", as_of=N
     caveats = [
         "Do not compare normalized relative-interest indices across captures or markets.",
         "File order is user-declared; capture chronology and provider provenance are not authenticated.",
-        "Missing market records do not establish an identical keyword scope; coverage delta is unknown.",
+        "Missing market records leave coverage delta unknown; a failure-only snapshot cannot establish keyword scope.",
         "Only date-only primary observations are compared for earlier after-file dates; timestamps are unclassified.",
     ]
     if freshness_enabled:
