@@ -9,9 +9,14 @@ import re
 from datetime import date, datetime
 
 from mcp_trendpulse.evidence_json import load_evidence_json
+from mcp_trendpulse.errors import ProviderErrorCode
 
 MAX_EVIDENCE_BYTES = 1024 * 1024
 _MARKET = re.compile(r"[A-Z]{2}(?:-[A-Z0-9]{1,6}){0,2}\Z")
+_RATE_LIMIT_CODES = frozenset({
+    ProviderErrorCode.RATE_LIMITED.value, "rate_limited", "not_attempted_due_to_rate_limit",
+})
+_RATE_LIMIT_ADVICE = "Do not bypass provider rate limits; only retry under approved quotas."
 _OBSERVATION_DATE = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
     r"(?:[T ](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?"
@@ -271,9 +276,10 @@ def review_saved_brief(raw, *, output_format="text", as_of=None, max_age_days=No
                 )
             if item["growth_unavailable"]:
                 code = errors[name]["code"]
+                advice = f" {_RATE_LIMIT_ADVICE}" if code in _RATE_LIMIT_CODES else ""
                 rows.append(
                     f"- [ ] {name}: Growth unavailable ({code}); review the saved failure "
-                    "and leave growth conclusions undetermined."
+                    f"and leave growth conclusions undetermined.{advice}"
                 )
             if freshness_enabled:
                 for issue in item["freshness_exceptions"]:
@@ -291,8 +297,8 @@ def review_saved_brief(raw, *, output_format="text", as_of=None, max_age_days=No
             if name not in seen:
                 primary_gaps = True
                 direction = (
-                    "Do not bypass provider rate limits; wait for an authorized refresh."
-                    if failure["code"] == "rate_limited"
+                    _RATE_LIMIT_ADVICE
+                    if failure["code"] in _RATE_LIMIT_CODES
                     else "Investigate the saved failure before any authorized refresh."
                 )
                 rows.append(
@@ -561,8 +567,8 @@ def compare_saved_briefs(before_raw, after_raw, *, output_format="text", as_of=N
                 # A failed provider market has unknown coverage, never a measured loss.
                 code = after_failures.get(market, "unknown")
                 advice = (
-                    "Do not bypass provider rate limits; only retry under approved quotas."
-                    if code == "rate_limited"
+                    _RATE_LIMIT_ADVICE
+                    if code in _RATE_LIMIT_CODES
                     else "Investigate the saved failure before an authorized refresh."
                 )
                 rows.append(
@@ -618,10 +624,11 @@ def compare_saved_briefs(before_raw, after_raw, *, output_format="text", as_of=N
                     "verified capture chronology."
                 )
             if item["after"]["growth_unavailable"]:
+                code = after_failures.get(market, "unknown")
+                advice = f" {_RATE_LIMIT_ADVICE}" if code in _RATE_LIMIT_CODES else ""
                 rows.append(
                     f"- [ ] {market}: Growth unavailable "
-                    f"({after_failures.get(market, 'unknown')}); "
-                    "do not infer a trend direction."
+                    f"({code}); do not infer a trend direction.{advice}"
                 )
             warning_count = item["after"]["warning_count"]
             if warning_count:

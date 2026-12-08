@@ -2640,12 +2640,13 @@ def test_brief_compare_checklist_identifies_offsetting_keyword_changes_offline(t
     assert "normalized" in result.output
 
 
-def test_brief_compare_checklist_failed_market_is_unknown_and_private_error_hidden(tmp_path):
+@pytest.mark.parametrize("code", ["rate_limited", "provider_rate_limited", "not_attempted_due_to_rate_limit"])
+def test_brief_compare_checklist_failed_market_is_unknown_and_private_error_hidden(tmp_path, code):
     before = _saved_mock_brief(tmp_path)
     after_data = json.loads(before.read_text(encoding="utf-8"))
     after_data["markets"] = [m for m in after_data["markets"] if m["market"] == "US"]
     after_data["failed_markets"] = [{
-        "market": "GB", "component": None, "code": "rate_limited",
+        "market": "GB", "component": None, "code": code,
         "retryable": True, "message": "private provider failure detail",
     }]
     after_data["incomplete"] = True
@@ -2658,7 +2659,7 @@ def test_brief_compare_checklist_failed_market_is_unknown_and_private_error_hidd
         ])
     assert result.exit_code == 2, result.output
     assert "GB: After-file primary coverage unknown, not zero" in result.output
-    assert "rate_limited" in result.output
+    assert code in result.output
     assert "Do not bypass provider rate limits" in result.output
     assert "private provider failure detail" not in result.output
     assert "GB / ChatGPT: Primary evidence lost" not in result.output
@@ -2796,12 +2797,13 @@ def test_brief_review_checklist_names_missing_primary_keywords_offline(tmp_path)
     assert "search volume" in result.output
 
 
-def test_brief_review_checklist_failed_market_and_rate_limit_are_not_zeros(tmp_path):
+@pytest.mark.parametrize("code", ["rate_limited", "provider_rate_limited", "not_attempted_due_to_rate_limit"])
+def test_brief_review_checklist_failed_market_and_rate_limit_are_not_zeros(tmp_path, code):
     target = _saved_mock_brief(tmp_path)
     saved = json.loads(target.read_text(encoding="utf-8"))
     saved["markets"] = [m for m in saved["markets"] if m["market"] == "US"]
     saved["failed_markets"] = [{
-        "market": "GB", "component": None, "code": "rate_limited",
+        "market": "GB", "component": None, "code": code,
         "retryable": True, "message": "private provider failure message",
     }]
     saved["incomplete"] = True
@@ -2811,10 +2813,42 @@ def test_brief_review_checklist_failed_market_and_rate_limit_are_not_zeros(tmp_p
     ])
     assert result.exit_code == 2, result.output
     assert "GB: no primary market evidence" in result.output
-    assert "rate_limited" in result.output
+    assert code in result.output
     assert "Do not bypass provider rate limits" in result.output
     assert "0/2" not in result.output
     assert "private provider failure message" not in result.output
+
+
+@pytest.mark.parametrize("code", ["provider_rate_limited", "rate_limited", "provider_timeout"])
+def test_brief_checklists_growth_failure_respects_rate_limit(tmp_path, code):
+    before = _saved_mock_brief(tmp_path)
+    after = tmp_path / "after.json"
+    saved = json.loads(before.read_text(encoding="utf-8"))
+    saved["incomplete"] = True
+    saved["failed_markets"] = [{
+        "market": "GB", "component": "growth", "code": code,
+        "retryable": True, "message": "private provider failure detail",
+    }]
+    for market in saved["markets"]:
+        if market["market"] == "GB":
+            for keyword in market["keywords"]:
+                keyword["growth_3m_pct"] = keyword["growth_1y_pct"] = None
+    after.write_text(json.dumps(saved), encoding="utf-8")
+    originals = before.read_bytes(), after.read_bytes()
+    commands = [
+        ["brief-review", "--evidence", str(after)],
+        ["brief-compare", "--before", str(before), "--after", str(after)],
+    ]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("provider called")):
+        for command in commands:
+            result = CliRunner().invoke(cli_module.cli, [*command, "--format", "checklist"])
+            assert result.exit_code == 2, result.output
+            assert f"GB: Growth unavailable ({code})" in result.output
+            assert ("Do not bypass provider rate limits" in result.output) == (code != "provider_timeout")
+            assert "private provider failure detail" not in result.output
+            assert "GB: no primary market evidence" not in result.output
+            assert "GB: After-file primary coverage unknown" not in result.output
+    assert (before.read_bytes(), after.read_bytes()) == originals
 
 
 def test_brief_review_checklist_freshness_and_escaped_keyword(tmp_path):
