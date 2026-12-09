@@ -62,11 +62,12 @@ def validate_rule(
 ) -> None:
     if not isinstance(keyword, str) or not 1 <= len(keyword.strip()) <= 200:
         raise ValueError("Watch keyword must contain 1-200 characters")
-    if re.fullmatch(r"[A-Z]{2}", market) is None:
+    if not isinstance(market, str) or re.fullmatch(r"[A-Z]{2}", market) is None:
         raise ValueError("Watch market must be a two-letter uppercase country code")
-    if not math.isfinite(growth_pct) or not 1 <= growth_pct <= 1000:
+    # Range checks also reject NaN/infinity without converting unbounded integers to floats.
+    if type(growth_pct) not in (int, float) or not 1 <= growth_pct <= 1000:
         raise ValueError("Growth threshold must be between 1% and 1000%")
-    if not math.isfinite(minimum_interest) or not 0 <= minimum_interest <= 100:
+    if type(minimum_interest) not in (int, float) or not 0 <= minimum_interest <= 100:
         raise ValueError("Minimum interest must be between 0 and 100")
     if not isinstance(window, int) or isinstance(window, bool) or not 2 <= window <= 12:
         raise ValueError("Comparison window must have 2-12 observations")
@@ -213,8 +214,8 @@ class WatchStore:
         window: int = 4,
         cooldown_days: int = 7,
     ) -> WatchRule:
-        keyword = keyword.strip()
         validate_rule(keyword, market, growth_pct, minimum_interest, window, cooldown_days)
+        keyword = keyword.strip()
         rule = WatchRule(secrets.token_hex(8), keyword, market, growth_pct, minimum_interest, window, cooldown_days)
         with self._connection() as db:
             db.execute(

@@ -564,6 +564,8 @@ def test_watch_backtest_scenario_cooldown_and_window_overrides(tmp_path):
 
 @pytest.mark.parametrize("override", [
     {"growth_pct": 0}, {"growth_pct": float("nan")},
+    {"growth_pct": True}, {"growth_pct": "30"}, {"growth_pct": 10**1000},
+    {"minimum_interest": False}, {"minimum_interest": "20"}, {"minimum_interest": 10**1000},
     {"minimum_interest": 101}, {"window": 1}, {"cooldown_days": 0},
 ])
 def test_watch_backtest_scenario_rejects_invalid_policy_without_changes(tmp_path, override):
@@ -1057,3 +1059,32 @@ def test_rule_validation_and_listing(tmp_path):
     rule = store.create(keyword="AI", market="US")
     assert store.list_rules() == [rule]
     assert store.delete(rule.id)
+
+
+@pytest.mark.parametrize(("overrides", "message"), [
+    ({"keyword": None}, "keyword"),
+    ({"market": None}, "market"),
+    ({"growth_pct": True}, "threshold"),
+    ({"growth_pct": "30"}, "threshold"),
+    ({"growth_pct": 10**1000}, "threshold"),
+    ({"growth_pct": float("inf")}, "threshold"),
+    ({"minimum_interest": False}, "Minimum interest"),
+    ({"minimum_interest": "20"}, "Minimum interest"),
+    ({"minimum_interest": 10**1000}, "Minimum interest"),
+    ({"minimum_interest": float("nan")}, "Minimum interest"),
+])
+def test_watch_create_rejects_malformed_rule_without_saving(tmp_path, overrides, message):
+    store = WatchStore(tmp_path)
+    with pytest.raises(ValueError, match=message):
+        store.create(**{"keyword": "AI", "market": "US", **overrides})
+    assert store.list_rules() == []
+
+
+@pytest.mark.parametrize(("growth", "minimum"), [(1, 0), (1000.0, 100.0), (30.5, 20.25)])
+def test_watch_create_preserves_valid_numeric_thresholds(tmp_path, growth, minimum):
+    store = WatchStore(tmp_path)
+    rule = store.create(keyword=" AI ", market="US", growth_pct=growth, minimum_interest=minimum)
+    assert rule.keyword == "AI"
+    assert rule.growth_pct == growth
+    assert rule.minimum_interest == minimum
+    assert store.get(rule.id) == rule
