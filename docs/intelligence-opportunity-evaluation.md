@@ -1739,7 +1739,10 @@ fixed keyless TED request now projects those two optional fields
 **without making another request**. The three-date-window compact
 projection preserves only capped values of these fields, and the
 offline normalizer accepts only *single*, bounded, well-shaped IDs
-alongside a published ISO-3 buyer country. In-memory matching uses
+alongside a single published ISO-3 buyer country. Multi-entry country lists
+(including repeated codes), mixed-shape identifier lists and oversized raw
+identifiers remain unresolved; the compact date-window projection must not
+filter or truncate them into apparently usable identities. In-memory matching uses
 country-scoped SHA-256 tokens, not raw registration IDs in results or
 the SQLite candidate history. Missing/multiple/placeholder IDs remain
 unknown and **never silently manufacture an entity join**.

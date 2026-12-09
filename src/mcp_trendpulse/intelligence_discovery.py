@@ -91,6 +91,9 @@ def _cpv_granularity(code: str) -> str:
             "invalid")
 
 
+MAX_TED_IDENTITY_TEXT = 240
+
+
 def _source_published_ted_match_token(
     value: Any, country: str, namespace: str,
 ) -> str:
@@ -106,7 +109,7 @@ def _source_published_ted_match_token(
         if len(value) != 1:
             return ""
         value = value[0]
-    if not isinstance(value, str):
+    if not isinstance(value, str) or len(value) > MAX_TED_IDENTITY_TEXT:
         return ""
     normalized = " ".join(value.upper().split())
     if (
@@ -870,7 +873,17 @@ def _compact_ted_discovery(raw: dict[str, Any]) -> dict[str, Any]:
                     if isinstance(value[k], (str, list))}
         return None
 
-    return {name: bound(raw[name]) for name in _TED_DISCOVERY_FIELDS
+    def bound_identity(value: Any) -> Any:
+        # Filtering a mixed list or truncating an ID can manufacture a match.
+        if isinstance(value, list):
+            if len(value) != 1:
+                return None
+            value = value[0]
+        return value if isinstance(value, str) and len(value) <= MAX_TED_IDENTITY_TEXT else None
+
+    identity_fields = {"buyer-country", "buyer-identifier", "procedure-identifier"}
+    return {name: (bound_identity(raw[name]) if name in identity_fields else bound(raw[name]))
+            for name in _TED_DISCOVERY_FIELDS
             if name in raw}
 
 

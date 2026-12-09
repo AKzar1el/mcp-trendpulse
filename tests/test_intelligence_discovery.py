@@ -734,6 +734,51 @@ def test_seedless_ted_enrichment_preserves_only_published_source_values():
     assert "estimated (not spent): 65000.00 EUR" in output
 
 
+@pytest.mark.parametrize("compact", [False, True])
+@pytest.mark.parametrize("countries, expected", [
+    ("DEU", "DEU"), (["deu"], "DEU"),
+    (["DEU", "FRA"], ""), (["DEU", "DEU"], ""),
+    (["DEU", {"unexpected": "FRA"}], ""), ([None, "DEU"], ""),
+    (["DEU"] * 8 + ["FRA"], ""), ([], ""), ("DEU-extra", ""),
+])
+def test_ted_identity_requires_unambiguous_country(compact, countries, expected):
+    raw = _rich_ted("804511-2026", "City Data Office", "72000000")
+    raw.update({"buyer-country": countries, "buyer-identifier": "REG-12345",
+                "procedure-identifier": "PROC-12345"})
+    if compact:
+        raw = discovery._compact_ted_discovery(raw)
+    today = date(2026, 11, 19)
+    record = discovery._record("ted", raw, today, today)
+    assert record is not None
+    assert record["buyer_country_code"] == expected
+    assert bool(record["buyer_registration_token"]) == bool(expected)
+    assert bool(record["procedure_identifier_token"]) == bool(expected)
+
+
+@pytest.mark.parametrize("compact", [False, True])
+@pytest.mark.parametrize("value, valid", [
+    ("REG-12345", True), (["REG-12345"], True),
+    (["REG-12345", {"unexpected": "OTHER"}], False),
+    ([{"unexpected": "OTHER"}, "REG-12345"], False),
+    (["REG-12345"] * 9, False),
+    ("REG-12345" + " " * 250 + "OTHER", False),
+])
+def test_ted_compaction_cannot_manufacture_single_identifier(compact, value, valid):
+    raw = _rich_ted("804511-2026", "City Data Office", "72000000")
+    raw.update({"buyer-identifier": value, "procedure-identifier": value})
+    original = raw
+    if compact:
+        raw = discovery._compact_ted_discovery(raw)
+    today = date(2026, 11, 19)
+    record = discovery._record("ted", raw, today, today)
+    assert record is not None
+    assert bool(record["buyer_registration_token"]) == valid
+    assert bool(record["procedure_identifier_token"]) == valid
+    original_record = discovery._record("ted", original, today, today)
+    assert record["buyer_registration_token"] == original_record["buyer_registration_token"]
+    assert record["procedure_identifier_token"] == original_record["procedure_identifier_token"]
+
+
 def test_buyer_side_review_separates_inspectable_procurement_from_theme_count():
     ted = [
         _rich_ted("804742-2026", "Greek Employment Authority", "72000000",
