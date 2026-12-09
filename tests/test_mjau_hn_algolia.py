@@ -271,6 +271,24 @@ def test_cached_self_referential_comment_is_refetched(tmp_path):
     assert len(client.calls) == 2
 
 
+@pytest.mark.parametrize("status", [[], {}, ["observed"], {"value": "observed"}])
+def test_cached_non_string_status_is_refetched(tmp_path, status):
+    client = Fetcher()
+    original = run(tmp_path, client)
+    assert original["status"] == "observed"
+    window = hn._observed_scope(tag="story", days=14, limit=10, observed_at=NOW)
+    key = hn._key(QUERY, "story", 10, window)
+    db = BudgetCache(tmp_path)
+    db.save(key, {**db.cached(key), "status": status}, hn.CACHE_TTL_SECONDS)
+
+    refreshed = run(tmp_path, client)
+    assert refreshed["status"] == "observed" and not refreshed["cache_hit"]
+    assert refreshed["records"] == original["records"]
+    assert len(client.calls) == 2
+    assert run(tmp_path, client)["cache_hit"] is True
+    assert len(client.calls) == 2
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("tag", ["story", "comment"])
 def test_conflicting_item_ids_are_excluded_independent_of_order(tmp_path, reverse, tag):

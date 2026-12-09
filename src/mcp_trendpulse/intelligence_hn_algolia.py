@@ -255,7 +255,9 @@ def _validate_cache(
             return None
     except (TypeError, ValueError, KeyError, OverflowError, OSError):
         return None
-    if (body.get("status") not in {"observed", "observed_partial", "no_data"}
+    status = body.get("status")
+    if (not isinstance(status, str)
+            or status not in {"observed", "observed_partial", "no_data"}
             or not isinstance(body.get("records"), list)
             or len(body["records"]) > limit):
         return None
