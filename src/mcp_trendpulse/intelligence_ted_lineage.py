@@ -42,13 +42,16 @@ def _date(value: Any, *, as_of: date) -> str:
 
     API examples expose dates like YYYY-MM-DD+00:00. Previously requiring
     exactly ten characters silently discarded even the source notice itself.
-    Parse only an anchored, recognized date/time shape; reject future days.
+    Parse only an anchored date/time shape with valid clock and offset
+    components; reject future days without changing the source calendar day.
     """
     if not isinstance(value, str) or len(value) > 48:
         return ""
+    offset = r"[+-](?:[01][0-9]|2[0-3]):[0-5][0-9]"
+    clock = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
     match = re.fullmatch(
-        r"(\d{4}-\d{2}-\d{2})(?:[+-]\d{2}:\d{2}|"
-        r"T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})?)?",
+        rf"([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})(?:{offset}|"
+        rf"T{clock}(?:\.[0-9]{{1,9}})?(?:Z|{offset})?)?",
         value,
     )
     if match is None:

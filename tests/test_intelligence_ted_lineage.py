@@ -103,6 +103,45 @@ def test_ted_timezone_suffixed_publication_dates_survive_procedure_join(monkeypa
     assert item["rows_excluded_for_invalid_or_future_publication"] == 0
 
 
+@pytest.mark.parametrize("value", [
+    "2026-11-11T24:00:00Z",
+    "2026-11-11T12:60:00Z",
+    "2026-11-11T12:00:60Z",
+    "2026-11-11T99:99:99Z",
+    "2026-11-11+24:00",
+    "2026-11-11-01:60",
+    "2026-11-11T10:30:00+99:99",
+    "2026-11-11T10:30:00.\u0661Z",
+])
+def test_ted_publication_dates_reject_invalid_clock_and_offset(value):
+    assert lineage._date(value, as_of=ASOF) == ""
+
+
+@pytest.mark.parametrize("value", [
+    "2026-11-11",
+    "2026-11-11-05:30",
+    "2026-11-11T00:00:00",
+    "2026-11-11T23:59:59.123456789Z",
+    "2026-11-11T00:15:00+05:45",
+])
+def test_ted_publication_dates_preserve_valid_source_calendar_day(value):
+    assert lineage._date(value, as_of=ASOF) == "2026-11-11"
+
+
+def test_invalid_ted_clock_cannot_establish_newer_publication(monkeypatch):
+    monkeypatch.setattr(lineage, "collect", lambda *a, **kw: observed([
+        notice("781080-2026", "2026-11-10"),
+        notice("785157-2026", "2026-11-11T99:99:99Z"),
+        notice("785158-2026", "2026-11-12+01:60"),
+    ]))
+    result = lineage.inspect_related_ted_notices({"briefs": [brief()]}, as_of=ASOF, env={})
+    item = result["related_notice_results"][0]
+    assert item["rows_excluded_for_invalid_or_future_publication"] == 2
+    assert item["related_notice_count_in_bounded_sample"] == 1
+    assert item["newest_related_notice"]["publication_number"] == "781080-2026"
+    assert item["newer_same_procedure_publication_present"] is False
+
+
 def test_no_ted_related_notice_rows_remain_inconclusive(monkeypatch):
     monkeypatch.setattr(lineage, "collect", lambda *a, **kw: observed([]))
     result = lineage.inspect_related_ted_notices(
