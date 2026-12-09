@@ -10,6 +10,8 @@ import runpy
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from mcp_trendpulse import intelligence_core as core
 
 
@@ -104,3 +106,64 @@ def test_live_reprobe_is_bounded_and_does_not_retry_http_errors(tmp_path, monkey
     assert result["failed"] == 3
     assert result["passed"] == 0
     assert ["diagnostic_reprobe" in row for row in result["checks"]] == [False, True, False]
+
+
+@pytest.mark.parametrize("source,http_status,gate,expected", [
+    ("cordis", 302, "authentication_required", True),
+    ("cordis", 302, None, False),
+    ("cordis", 403, "authentication_required", False),
+    ("cfpb", 302, "authentication_required", False),
+    ("cfpb", 403, None, False),
+])
+def test_required_source_access_gate_is_bounded_and_still_fails(
+    tmp_path, monkeypatch, capsys, source, http_status, gate, expected,
+):
+    script = Path(__file__).resolve().parents[1] / "scripts" / "intelligence_live_smoke.py"
+    main = runpy.run_path(str(script), run_name="intelligence_live_smoke_policy")["main"]
+    monkeypatch.setitem(main.__globals__, "CASES", ((source, {"keyword": "battery", "limit": 2}),))
+    monkeypatch.setitem(main.__globals__, "OPTIONAL_CASES", ())
+    monkeypatch.setenv("TRENDPULSE_INTEL_CACHE_DIR", str(tmp_path / "cache"))
+    report = tmp_path / "report.json"
+    monkeypatch.setenv("TRENDPULSE_INTEL_SMOKE_REPORT", str(report))
+    calls = []
+
+    def collect(plan, **_kwargs):
+        calls.append(plan.source)
+        return {"source": source, "status": "unavailable", "reason": "HTTPError",
+                "http_status": http_status, "access_gate": gate,
+                "redirect_location": "SYNTHETIC_PRIVATE_REDIRECT"}
+
+    monkeypatch.setitem(main.__globals__, "collect", collect)
+    assert main() == 1
+    assert calls == [source]
+    raw = report.read_text(encoding="utf-8")
+    result = json.loads(raw)
+    assert result["failed"] == 1 and result["passed"] == 0
+    row = result["checks"][0]
+    assert row["status"] == "unavailable"
+    assert row["http_status"] == http_status
+    assert (row.get("access_gate") == "authentication_required") is expected
+    log = capsys.readouterr().out
+    assert json.loads(log.splitlines()[0]) == row
+    assert "SYNTHETIC_PRIVATE_REDIRECT" not in raw + log
+
+
+def test_required_source_exception_does_not_disclose_raw_error(tmp_path, monkeypatch, capsys):
+    script = Path(__file__).resolve().parents[1] / "scripts" / "intelligence_live_smoke.py"
+    main = runpy.run_path(str(script), run_name="intelligence_live_smoke_policy")["main"]
+    monkeypatch.setitem(main.__globals__, "CASES", (("cordis", {"keyword": "battery", "limit": 2}),))
+    monkeypatch.setitem(main.__globals__, "OPTIONAL_CASES", ())
+    monkeypatch.setenv("TRENDPULSE_INTEL_CACHE_DIR", str(tmp_path / "cache"))
+    report = tmp_path / "report.json"
+    monkeypatch.setenv("TRENDPULSE_INTEL_SMOKE_REPORT", str(report))
+
+    def collect(*_args, **_kwargs):
+        raise ValueError("SYNTHETIC_PRIVATE_ERROR")
+
+    monkeypatch.setitem(main.__globals__, "collect", collect)
+    assert main() == 1
+    raw = report.read_text(encoding="utf-8")
+    assert json.loads(raw)["checks"] == [
+        {"source": "cordis", "status": "exception", "reason": "ValueError"},
+    ]
+    assert "SYNTHETIC_PRIVATE_ERROR" not in raw + capsys.readouterr().out

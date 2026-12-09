@@ -83,11 +83,17 @@ def main() -> int:
                 "source_url": plan.url,
                 "source_documentation": plan.docs,
             }
+            # Preserve the collector's verified CORDIS login-gate diagnosis
+            # without copying redirect URLs or treating a blocked source as a pass.
+            if (source == "cordis" and item["status"] == "unavailable"
+                    and item["reason"] == "HTTPError" and type(item["http_status"]) is int
+                    and item["http_status"] in (301, 302, 303, 307, 308)
+                    and out.get("access_gate") == "authentication_required"):
+                item["access_gate"] = "authentication_required"
             if reprobe is not None:
                 item["diagnostic_reprobe"] = reprobe
         except (ValueError, OSError) as exc:
-            item = {"source": source, "status": "exception", "reason": type(exc).__name__,
-                    "detail": str(exc)[:150]}
+            item = {"source": source, "status": "exception", "reason": type(exc).__name__}
         checks.append(item)
         print(json.dumps(item, sort_keys=True, ensure_ascii=False), flush=True)
         if source == "greenhouse" and item["status"] == "observed":
