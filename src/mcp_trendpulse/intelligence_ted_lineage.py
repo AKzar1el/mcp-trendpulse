@@ -148,6 +148,7 @@ def inspect_related_ted_notices(
             "rows_excluded_for_unmatched_procedure_identifier": 0,
             "rows_excluded_for_invalid_or_future_publication": 0,
             "conflicting_publication_numbers_in_sample": 0,
+            "original_notice_evidence_conflict": False,
             "newer_same_procedure_publication_present": False,
             "newest_related_notice": None,
             "related_notice_references": [],
@@ -221,7 +222,13 @@ def inspect_related_ted_notices(
             if isinstance(old_evidence, list) and old_evidence
             and isinstance(old_evidence[0], dict) else ""
         )
-        newer = bool(original_day and any(
+        # A conflicting original notice makes relative chronology unreliable,
+        # even when every other sampled publication is internally consistent.
+        sampled_original = unique.get(original_id)
+        original_conflict = original_id in conflicts or bool(
+            original_day and sampled_original and sampled_original["published"] != original_day
+        )
+        newer = bool(original_day and not original_conflict and any(
             item["published"] > original_day and item["publication_number"] != original_id
             for item in notices
         ))
@@ -232,6 +239,7 @@ def inspect_related_ted_notices(
             "rows_excluded_for_unmatched_procedure_identifier": wrong_procedure,
             "rows_excluded_for_invalid_or_future_publication": invalid_publication,
             "conflicting_publication_numbers_in_sample": len(conflicts),
+            "original_notice_evidence_conflict": original_conflict,
             "result_sample_hit_cap": len(sample) >= MAX_RESULTS_PER_PROCEDURE,
             "newer_same_procedure_publication_present": newer,
             "newest_related_notice": notices[0] if notices else None,
@@ -239,6 +247,7 @@ def inspect_related_ted_notices(
         })
         brief["related_notice_context"] = {
             "newer_source_publication_requires_scope_revalidation": newer,
+            "original_notice_evidence_conflict": original_conflict,
             "latest_published_notice": notices[0] if notices else None,
             "published_same_procedure_not_confirmed_supersession": True,
             "current_tender_status_verified": False,
@@ -268,7 +277,9 @@ def format_related_ted_notices(report: dict[str, Any]) -> list[str]:
             f"  Original TED {item['original_notice']}: {item['status']}"
             + (" (cached)" if item.get("cache_hit") else "")
         )
-        if item["newer_same_procedure_publication_present"]:
+        if item.get("original_notice_evidence_conflict"):
+            lines.append("    Original notice evidence conflicts: verify chronology and scope in the official records.")
+        elif item["newer_same_procedure_publication_present"]:
             lines.append("    NEWER SAME-PROCEDURE PUBLICATION: recheck scope, amendments, deadlines and outcome")
         if item.get("status", "").startswith("observed_"):
             lines.append(

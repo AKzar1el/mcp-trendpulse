@@ -277,8 +277,12 @@ def build_idea_map(
         scope = brief.get("published_scope_context")
         scope_available = isinstance(scope, dict) and scope.get("status") == "observed_scope_excerpts"
         lineage = brief.get("related_notice_context")
+        original_notice_conflict = bool(
+            isinstance(lineage, dict) and lineage.get("original_notice_evidence_conflict") is True
+        )
         newer_related = bool(
             isinstance(lineage, dict)
+            and not original_notice_conflict
             and lineage.get("newer_source_publication_requires_scope_revalidation") is True
         )
         kind_is_ted = kind.startswith("published")
@@ -333,6 +337,7 @@ def build_idea_map(
             } for r in brief.get("measured_research_context", [])[:1]
                 if isinstance(r, dict)],
             "scope_excerpt_present": scope_available,
+            "original_ted_notice_evidence_conflict": original_notice_conflict,
             "newer_ted_notice_requires_scope_revalidation": newer_related,
             "current_version_of_scope_verified": False,
             "scope_specificity": (
@@ -346,6 +351,9 @@ def build_idea_map(
                 "same_buyer_verified": False,
             } if ident in followup else None,
             "next_verification": (
+                "Reconcile conflicting original TED notice evidence against official records"
+                " before relying on chronology or prior scope."
+                if original_notice_conflict else
                 "A newer same-procedure TED publication exists: check the newest"
                 " official notice and documents before using the prior scope."
                 if newer_related else
