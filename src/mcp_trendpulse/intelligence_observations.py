@@ -135,10 +135,13 @@ def _ted_dates(value: Any) -> list[str]:
 
 
 def _ted_country(value: Any) -> str:
-    rows = value if isinstance(value, list) else [value]
-    for item in rows[:8]:
-        if isinstance(item, str) and re.fullmatch(r"[A-Za-z]{3}", item):
-            return item.upper()
+    # A country scopes identity matching, so never select one buyer from a list.
+    if isinstance(value, list):
+        if len(value) != 1:
+            return ""
+        value = value[0]
+    if isinstance(value, str) and re.fullmatch(r"[A-Za-z]{3}", value):
+        return value.upper()
     return ""
 
 
