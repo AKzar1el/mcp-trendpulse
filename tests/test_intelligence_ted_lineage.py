@@ -194,6 +194,24 @@ def test_equivalent_ted_notice_duplicates_are_deduplicated(monkeypatch):
     assert item["newer_same_procedure_publication_present"] is True
 
 
+@pytest.mark.parametrize("duplicate_original", [False, True])
+def test_disputed_original_notice_cannot_establish_newer_publication(monkeypatch, duplicate_original):
+    rows = [
+        notice("781080-2026", "2026-11-12"),
+        notice("785157-2026", "2026-11-11"),
+    ]
+    if duplicate_original:
+        rows.append(notice("781080-2026", "2026-11-10"))
+    monkeypatch.setattr(lineage, "collect", lambda *a, **kw: observed(rows))
+    briefs = {"briefs": [brief()]}
+    result = lineage.inspect_related_ted_notices(briefs, as_of=ASOF, env={})
+    item = result["related_notice_results"][0]
+    assert item["original_notice_evidence_conflict"] is True
+    assert item["newer_same_procedure_publication_present"] is False
+    assert briefs["briefs"][0]["related_notice_context"]["original_notice_evidence_conflict"] is True
+    assert "Original notice evidence conflicts" in "\n".join(lineage.format_related_ted_notices(result))
+
+
 def test_ambiguous_uuid_rejects_queries_and_does_not_infer_title_matches(monkeypatch):
     monkeypatch.setattr(lineage, "collect", lambda *_a, **_kw: (
         (_ for _ in ()).throw(AssertionError("Not queryable"))

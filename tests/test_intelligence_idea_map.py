@@ -84,6 +84,19 @@ def test_idea_dossiers_honor_source_geography_lexical_and_unknown_market_metrics
     assert "keyword hypothesis" in "\n".join(ideas.format_idea_map(result)).lower()
 
 
+def test_disputed_ted_original_notice_requires_manual_chronology_verification():
+    proof = tender()
+    proof["related_notice_context"] = {
+        "original_notice_evidence_conflict": True,
+        "newer_source_publication_requires_scope_revalidation": False,
+    }
+    idea = ideas.build_idea_map(source([proof]))["ideas"][0]
+    assert idea["original_ted_notice_evidence_conflict"] is True
+    assert idea["newer_ted_notice_requires_scope_revalidation"] is False
+    assert "conflicting" in idea["next_verification"].lower()
+    assert "newer same-procedure TED publication exists" not in idea["next_verification"]
+
+
 @pytest.mark.parametrize(("source_iso3", "expected_iso2"), [
     ("CHE", "CH"), ("EST", "EE"), ("HUN", "HU"), ("LTU", "LT"),
     ("DEU", "DE"), ("GRC", "GR"), ("SVN", "SI"), ("ZZZ", ""),
