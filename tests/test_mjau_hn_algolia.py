@@ -459,6 +459,32 @@ def test_cache_fail_closed_on_storage_unavailable():
     assert "SECRET" not in repr(result)
 
 
+@pytest.mark.parametrize("field", ["observed_at", "created_at"])
+@pytest.mark.parametrize("stamp", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"])
+def test_cached_timestamp_utc_overflow_is_refetched(tmp_path, field, stamp):
+    client = Fetcher()
+    first = run(tmp_path, client)
+    assert first["status"] == "observed"
+    window = hn._observed_scope(tag="story", days=14, limit=10, observed_at=NOW)
+    key = hn._key(QUERY, "story", 10, window)
+    db = BudgetCache(tmp_path)
+    original = db.cached(key)
+    if field == "observed_at":
+        original[field] = stamp
+    else:
+        original["records"][0][field] = stamp
+    db.save(key, original, hn.CACHE_TTL_SECONDS)
+
+    refreshed = run(tmp_path, client)
+    assert refreshed["status"] == "observed"
+    assert refreshed["cache_hit"] is False
+    assert refreshed["requests_attempted"] == 1
+    assert refreshed["records"] == first["records"]
+    assert refreshed["signals"] == first["signals"]
+    assert len(client.calls) == 2
+    assert run(tmp_path, client)["cache_hit"] is True
+
+
 def test_transport_single_fixed_host_no_proxy_no_redirect_and_bounded_body(monkeypatch):
     import requests
 

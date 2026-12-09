@@ -253,7 +253,7 @@ def _validate_cache(
         when = when.astimezone(timezone.utc)
         if when > observed_at or when < observed_at - timedelta(days=1):
             return None
-    except (TypeError, ValueError, KeyError):
+    except (TypeError, ValueError, KeyError, OverflowError, OSError):
         return None
     if (body.get("status") not in {"observed", "observed_partial", "no_data"}
             or not isinstance(body.get("records"), list)
@@ -272,11 +272,12 @@ def _validate_cache(
             if stamp.tzinfo is None:
                 return None
             stamp = stamp.astimezone(timezone.utc)
-        except (TypeError, ValueError):
+            epoch = int(stamp.timestamp())
+        except (TypeError, ValueError, OverflowError, OSError):
             return None
         if (rid is None or sid is None or rid in used
                 or type(raw_day) is not str or raw_day != stamp.date().isoformat()
-                or not window["start_epoch_inclusive"] <= int(stamp.timestamp())
+                or not window["start_epoch_inclusive"] <= epoch
                        < window["end_epoch_exclusive"]
                 or x.get("kind") != ("comment" if tag == "comment" else "story")
                 or x.get("hn_url") != f"https://news.ycombinator.com/item?id={rid}"):
