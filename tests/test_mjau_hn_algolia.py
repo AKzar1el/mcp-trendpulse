@@ -226,6 +226,58 @@ def test_duplicates_are_dropped_and_disclosed(tmp_path):
     assert len(out["signals"]) == 1
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("tag", ["story", "comment"])
+def test_conflicting_item_ids_are_excluded_independent_of_order(tmp_path, reverse, tag):
+    if tag == "story":
+        first = story()
+        conflict = story(when=STAMP + timedelta(days=1))
+        valid = story(98765432)
+    else:
+        first = comment()
+        conflict = comment(thread=98765432)
+        valid = comment(98765433)
+    pair = [first, conflict]
+    if reverse:
+        pair.reverse()
+    client = Fetcher(data=payload(*pair, first, valid))
+    out = run(tmp_path, client, tag=tag)
+    assert out["status"] == "observed_partial"
+    assert out["source_rows_received"] == 4
+    assert out["source_rows_rejected"] == 3
+    assert [row["item_id"] for row in out["records"]] == [valid["objectID"]]
+    assert out["summary"]["observed_items_on_returned_page"] == 1
+    assert out["summary"]["distinct_discussion_threads_on_returned_page"] == 1
+    cached = run(tmp_path, client, tag=tag)
+    assert cached["cache_hit"] and cached["records"] == out["records"]
+    assert cached["signals"] == out["signals"]
+    assert len(client.calls) == 1
+
+
+@pytest.mark.parametrize("tag", ["story", "comment"])
+def test_non_ascii_item_or_thread_ids_never_become_evidence(tmp_path, tag):
+    invalid = story("1\u0662") if tag == "story" else comment(thread="1\u0662")
+    out = run(tmp_path, Fetcher(data=payload(invalid)), tag=tag)
+    assert out["status"] == "invalid_source_shape"
+    assert out["records"] == [] and out["signals"] == []
+
+
+def test_cached_non_ascii_item_id_is_not_trusted(tmp_path):
+    client = Fetcher()
+    assert run(tmp_path, client)["status"] == "observed"
+    window = hn._observed_scope(tag="story", days=14, limit=10, observed_at=NOW)
+    key = hn._key(QUERY, "story", 10, window)
+    db = BudgetCache(tmp_path)
+    original = db.cached(key)
+    row = {**original["records"][0], "item_id": "1\u0662", "story_id": "1\u0662",
+           "hn_url": "https://news.ycombinator.com/item?id=1\u0662"}
+    db.save(key, {**original, "records": [row]}, hn.CACHE_TTL_SECONDS)
+    out = run(tmp_path, client)
+    assert out["cache_hit"] is False
+    assert [row["item_id"] for row in out["records"]] == [story()["objectID"]]
+    assert len(client.calls) == 2
+
+
 def test_missing_engagement_counters_are_not_zero(tmp_path):
     record = story()
     record["points"] = None

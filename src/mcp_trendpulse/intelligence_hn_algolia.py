@@ -30,7 +30,7 @@ ANCHOR_SECONDS = 2 * 3600
 MAX_RESULTS = 20
 MAX_RESPONSE_BYTES = 160 * 1024
 _EXACT_MAX = (1 << 53) - 1
-_ITEM_ID = re.compile(r"[1-9]\d{0,17}\Z")
+_ITEM_ID = re.compile(r"[1-9][0-9]{0,17}\Z")
 
 
 class ResponseTooLarge(RuntimeError):
@@ -113,8 +113,9 @@ def _params(query: str, tag: str, limit: int, window: dict[str, Any]) -> dict[st
 
 
 def _key(query: str, tag: str, limit: int, window: dict[str, Any]) -> str:
+    # Earlier cached samples may have silently retained conflicting duplicates.
     payload = json.dumps(
-        ["mjau_m07_v1", query.casefold(), tag, limit, window],
+        ["mjau_m07_v2", query.casefold(), tag, limit, window],
         ensure_ascii=False, separators=(",", ":"), sort_keys=True,
     )
     return "mjau_hn:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -201,15 +202,23 @@ def _parse(
             or len(hits) > limit or len(hits) > payload["hitsPerPage"]
             or total < len(hits)):
         return {"status": "invalid_source_shape"}
-    seen = set()
-    rows = []
+    unique = {}
+    conflicts = set()
     for hit in hits:
         parsed = _record(hit, tag=tag, window=window)
-        if parsed is None or parsed["item_id"] in seen:
+        if parsed is None:
             continue
-        seen.add(parsed["item_id"])
-        rows.append(parsed)
-    rows.sort(key=lambda r: (r["created_at"], r["item_id"]), reverse=True)
+        item_id = parsed["item_id"]
+        if item_id in conflicts:
+            continue
+        # Identical duplicates collapse; contradictory metadata invalidates
+        # the item rather than allowing source order to determine evidence.
+        if item_id in unique and unique[item_id] != parsed:
+            del unique[item_id]
+            conflicts.add(item_id)
+        else:
+            unique[item_id] = parsed
+    rows = sorted(unique.values(), key=lambda r: (r["created_at"], r["item_id"]), reverse=True)
     omitted = len(hits) - len(rows)
     unfetched = max(0, total - len(hits))
     if not rows:
