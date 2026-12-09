@@ -155,8 +155,8 @@ async def run(mode: str):
                 raise AssertionError("Unexpected server identity")
             tools = await session.list_tools()
             by_name = {tool.name: tool for tool in tools.tools}
-            if len(by_name) != 17:
-                raise AssertionError("Expected exactly 17 optional tools")
+            if len(by_name) != 19:
+                raise AssertionError("Expected exactly 19 optional tools")
             for case, tool_name, arguments in CASES:
                 schema = by_name[tool_name]
                 if (not schema.annotations or

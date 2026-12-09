@@ -534,7 +534,7 @@ the evidence more conclusive or change provider request quotas.
 
 ### Local V1/V2/V3 unified testing (source checkout only)
 
-For **supervised local evaluation** of all 16 community + 17 intelligence +
+For **supervised local evaluation** of all 16 community + 19 intelligence +
 2 MJAU V3 tools through a **single** stdio MCP client, explicitly run:
 
 ```bash
@@ -543,7 +543,7 @@ python -m mcp_trendpulse.mjau_v3.unified_mcp
 
 This is deliberately **excluded from the public package** and must not be
 registered, automatically started, or exposed on a public endpoint. It does
-not replace the default 16/33-tool servers or deploy V3. V3 remains plan-only
+not replace the default 16/35-tool servers or deploy V3. V3 remains plan-only
 unless a user explicitly chooses `execute=True`, and source-rights and
 independent evaluation gates remain open. See the
 [combined MCP acceptance protocol](docs/qa/trendpulse-unified-v123-acceptance-20261123.md).
@@ -604,3 +604,15 @@ The optional intelligence extension includes `mcp-trendpulse-cli intelligence hu
 ### Seedless, free current-theme discovery
 
 The optional intelligence MCP/CLI now offers `intelligence discover --execute --format text`. It collects bounded **recent OpenAlex research, CFPB public complaint categories and TED procurement notices**, and identifies repeated original-source themes without any preset industry keywords. It requires no historical database and never infers growth, verified buyers or revenue from source popularity. To accumulate optional hashed candidate history, add `--record-history`. The normal 16-tool community MCP and scheduled worker are unchanged. See [opportunity evaluation](docs/intelligence-opportunity-evaluation.md).
+
+
+### Optional concept-validation research (GitHub hybrid + developer communities)
+
+For bounded, free, source-linked software/hackathon idea research, run
+mcp-trendpulse-cli intelligence concept-validate --concept "browser agent prompt injection"
+(preview) and add --execute for real source requests. The separate
+intelligence_validate_concept MCP tool always considers HN and Stack Overflow
+alongside GitHub hybrid issues and open-source repository alternatives;
+optional Hugging Face metadata and caller-supplied Devpost project links
+never grant reuse rights or prove demand. See
+[concept validation](docs/concept-validation.md).

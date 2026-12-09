@@ -19,10 +19,10 @@ def row(health, source, **kwargs):
 
 def test_catalog_coverage_and_no_observed_sources_at_start():
     assert CATALOG_SOURCES == {item["id"] for item in core.source_catalog()}
-    assert len(SOURCES) == 27
+    assert len(SOURCES) == 30
     health = SourceHealth()
     report = health.snapshot()
-    assert len(report["sources"]) == 27
+    assert len(report["sources"]) == 30
     assert all(r["status"] == "no_completion_observed" for r in report["sources"])
     assert not report["provider_health_verified"] and not report["source_data_freshness_verified"]
 
@@ -113,7 +113,7 @@ def test_real_catalog_boundary_separates_cache_budget_cooldown(monkeypatch, tmp_
 
 @pytest.mark.parametrize("kind,outcome", [
     ("429", "rate_limited"), ("503", "http_error"), ("transport", "transport_or_decode_error"),
-    ("oversize", "collection_rejected"),
+    ("oversize", "invalid_source_shape"),
 ])
 def test_catalog_error_boundary_and_cached_failure_do_not_imply_observation(
     monkeypatch, tmp_path, kind, outcome
@@ -137,8 +137,10 @@ def test_catalog_error_boundary_and_cached_failure_do_not_imply_observation(
     plan = core.plan_source("gleif", keyword="private query sentinel")
     store = core.BudgetCache(tmp_path)
     if kind == "oversize":
-        with pytest.raises(core.IntelligenceError):
-            core.collect(plan, cache=store, fetch=True)
+        result = core.collect(plan, cache=store, fetch=True)
+        assert result["status"] == "invalid_source_shape"
+        assert result["failure_class"] == "response_too_large"
+        assert core.collect(plan, cache=store, fetch=True)["cache_hit"]
     else:
         assert core.collect(plan, cache=store, fetch=True)["status"] == "unavailable"
         assert core.collect(plan, cache=store, fetch=True)["cache_hit"]

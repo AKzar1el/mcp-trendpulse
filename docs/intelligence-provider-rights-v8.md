@@ -5,6 +5,8 @@ Scope: repository candidate `a869d51aac4ee9095e0eaca1a411a27db3cf5075`. [Machine
 
 ## What was checked
 
+Consolidation addendum (2026-12-09): the ledger now contains 55 paths, including 28 catalog adapters. The three added catalog records (`crossref`, `github_repositories`, `hf_dataset_details`) are explicitly access-documentation-only and have no verified commercial or redistribution rights. The existing Hacker News and Stack Exchange paths are reused by concept validation; Devpost references remain caller supplied. The original review date and all independent evaluation and release holds remain unchanged.
+
 The ledger distinguishes first-party policies examined on 2026-12-01, existing repository reviews, access documentation only and owner/original-source dependent rights. Every entry has access scope, rights boundaries, attribution, retention, downstream restrictions and an explicit false public-commercial-release approval. An access documentation reference is not proof of permission, and a policy checked today is not an independently verified license for the precise output.
 
 - [Wikidata licensing](https://www.wikidata.org/wiki/Wikidata:Licensing): only covered structured namespaces are blanket CC0; other content differs. [Wikimedia access](https://www.mediawiki.org/wiki/Wikimedia_APIs/Access_policy) and [rate limits](https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits) require identifiable clients and bounded traffic; honor Retry-After. The 2026 limits are subject to change.

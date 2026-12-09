@@ -307,7 +307,7 @@ def test_real_stdio_session_reconnect_preserves_cached_result_and_cooldown(tmp_p
         )
         async with Client(transport, timeout=30, init_timeout=60) as client:
             tools = await client.list_tools()
-            assert len(tools) == 17
+            assert len(tools) == 19
             assert "intelligence_collect" in {tool.name for tool in tools}
 
             async def collect(keyword, execute=True):

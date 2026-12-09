@@ -16,8 +16,9 @@ from typing import Final
 
 CATALOG_SOURCES: Final[frozenset[str]] = frozenset({
     "ashby", "cellar", "cfpb", "changedetection_local", "companies_house",
-    "copernicus", "cordis", "ecb", "entsoe", "epo", "eurostat", "gdelt_latest",
-    "github_issues", "gleif", "greenhouse", "greenhouse_job", "lever", "openalex",
+    "copernicus", "cordis", "crossref", "ecb", "entsoe", "epo", "eurostat", "gdelt_latest",
+    "github_issues", "github_repositories", "gleif", "greenhouse", "greenhouse_job",
+    "hf_dataset_details", "lever", "openalex",
     "rsshub_local", "sec_companyconcept", "sec_companyfacts", "smartrecruiters",
     "ted", "usaspending", "worldbank",
 })

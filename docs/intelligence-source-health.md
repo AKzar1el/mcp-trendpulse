@@ -3,9 +3,9 @@
 The existing fixed-label provider metrics remain unchanged in format.
 The new internal `provider_health.source_health.snapshot()` is a
 read-only in-process diagnostic, not a new MCP tool, hosted endpoint,
-scheduler or external telemetry destination. It covers the 25 named
+scheduler or external telemetry destination. It covers the 28 named
 catalog adapters and the existing TrendSpy HTTP and GNews operation
-paths (27 labels total). Exact catalog coverage is tested. Other V4/V6,
+paths (30 labels total). Exact catalog coverage is tested. Other V4/V6,
 experimental and independent collection paths are not implicitly covered.
 
 - Catalog accepted projections count as observed, not independently

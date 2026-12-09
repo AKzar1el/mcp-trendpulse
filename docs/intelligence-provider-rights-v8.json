@@ -3,9 +3,9 @@
   "reviewed_repository_commit": "a869d51aac4ee9095e0eaca1a411a27db3cf5075",
   "reviewed_on": "2026-12-01",
   "purpose": "V8.03 engineering rights inventory; no legal or release authorization",
-  "provider_record_count": 52,
+  "provider_record_count": 55,
   "source_groups": {
-    "catalog": 25,
+    "catalog": 28,
     "deferred": 1,
     "mjau_v2": 5,
     "mjau_v3": 2,
@@ -14,7 +14,7 @@
     "trend": 5
   },
   "public_commercial_release_approved": false,
-  "scope_limit": "Named provider declarations and identified legacy/optional/import paths. Dynamic publishers, RSSHub routes, records, account contracts, provider-side retention and deployed runtime are not enumerated or cleared.",
+  "scope_limit": "Named provider declarations and identified legacy/optional/import paths. The 2026-12-09 research consolidation adds three catalog paths as access-documentation-only records, not newly verified rights. Dynamic publishers, RSSHub routes, records, account contracts, provider-side retention and deployed runtime are not enumerated or cleared.",
   "cache_retention_gap": "BudgetCache.cached filters until>now and save overwrites exact keys; expiry is not physical removal. No source-specific purge, backup erasure, or rights-expiry enforcement proven for shared cache.",
   "osv_source_index": "https://google.github.io/osv.dev/data/",
   "osv_feed_license_hints": [
@@ -206,6 +206,48 @@
     }
   ],
   "sources": [
+    {
+      "group": "catalog",
+      "id": "crossref",
+      "access": "bounded public keyless DOI metadata query",
+      "scope": "Exact DOI bibliographic metadata, not article content or retraction verification",
+      "policy_references": ["https://www.crossref.org/documentation/retrieve-metadata/rest-api/"],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Confirm original metadata and linked work rights; access does not clear retention or commercial redistribution.",
+      "attribution": "Preserve exact DOI, Crossref source and retrieval timestamp; distinguish metadata from verified full text.",
+      "retention": "Shared SQLite cache with bounded TTL; expiry is not physical removal. No retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "github_repositories",
+      "access": "public keyless or existing authentication restricted to public repositories",
+      "scope": "Bounded repository metadata search, not verified feature equivalence",
+      "policy_references": ["https://docs.github.com/en/rest/search/search"],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "Repository metadata, descriptions and original code have distinct rights; private repositories are excluded. Review applicable access and reuse terms.",
+      "attribution": "Preserve canonical repository URL, source, scope and retrieval timestamp.",
+      "retention": "Shared SQLite cache with bounded TTL; expiry is not physical removal. No retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
+    {
+      "group": "catalog",
+      "id": "hf_dataset_details",
+      "access": "bounded public keyless dataset metadata query",
+      "scope": "Dataset license, gating and maintenance metadata, not dataset contents",
+      "policy_references": ["https://huggingface.co/docs/hub/api"],
+      "evidence_basis": "access_documentation_only",
+      "checked_on": null,
+      "rights_scope": "A public dataset card or stated license is not verified permission to reuse contents. Confirm original rights and gating restrictions.",
+      "attribution": "Preserve original dataset locator, declared license and retrieval timestamp.",
+      "retention": "Shared SQLite cache with bounded TTL; expiry is not physical removal. No retention grant established.",
+      "downstream": "No new public or commercial bulk redistribution; exact product fields, original rights and attribution require owner review.",
+      "public_commercial_release_approved": false
+    },
     {
       "group": "catalog",
       "id": "ashby",
