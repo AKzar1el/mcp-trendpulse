@@ -27,6 +27,7 @@ The request validates an explicitly supplied printable phrase (3–90 characters
 ## Counting and provenance
 
 - `source_rows_received`: actual first-page rows delivered; `source_rows_rejected`: malformed, wrong-scope or repeated IDs, kept separate from accepted rows.
+- Records tagged as both a story and a comment, or comments whose item ID equals their parent story ID, are rejected rather than counted. Earlier cached samples are not reused under this stricter identity contract.
 - `source_total_matches_reported`: Algolia's index-reported total for the filter; it is **not** a verified census of unique conversations, developers or paying customers.
 - `matching_hits_not_fetched_reported`: provider-reported matches outside the returned first page. All such responses are **observed_partial**. If no hits returned and the provider reports none, status is `no_data` (no indexed matches in this filter), not zero user interest.
 - For `story`, `show_hn`, `ask_hn`: unique stable story IDs and distinct UTC publication days are counted **within the returned page only**. Typed `hacker_news_story_mentions` daily `TrendSignal` records use `coverage_status=partial` and `public_api` provenance; this is not a full-day population count.

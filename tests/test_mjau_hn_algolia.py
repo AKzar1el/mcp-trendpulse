@@ -226,6 +226,51 @@ def test_duplicates_are_dropped_and_disclosed(tmp_path):
     assert len(out["signals"]) == 1
 
 
+@pytest.mark.parametrize("tag", ["story", "show_hn", "ask_hn", "comment"])
+def test_mixed_story_comment_tags_are_not_evidence(tmp_path, tag):
+    if tag == "comment":
+        invalid = comment()
+        invalid["_tags"].append("story")
+        valid = comment(98765433)
+    else:
+        tags = ["story"] if tag == "story" else ["story", tag]
+        invalid = story(tags=[*tags, "comment"])
+        valid = story(98765433, tags=tags)
+
+    client = Fetcher(data=payload(invalid, valid))
+    out = run(tmp_path, client, tag=tag)
+    assert out["status"] == "observed_partial"
+    assert out["source_rows_rejected"] == 1
+    assert [row["item_id"] for row in out["records"]] == [valid["objectID"]]
+    assert out["summary"]["observed_items_on_returned_page"] == 1
+    assert [signal["value"] for signal in out["signals"]] == ([] if tag == "comment" else [1])
+    cached = run(tmp_path, client, tag=tag)
+    assert cached["cache_hit"] and cached["records"] == out["records"]
+    assert len(client.calls) == 1
+
+
+def test_comment_cannot_be_its_own_story(tmp_path):
+    invalid = comment(number=12345678, thread=12345678)
+    out = run(tmp_path, Fetcher(data=payload(invalid)), tag="comment")
+    assert out["status"] == "invalid_source_shape"
+    assert out["records"] == [] and out["signals"] == []
+
+
+def test_cached_self_referential_comment_is_refetched(tmp_path):
+    client = Fetcher(data=payload(comment()))
+    assert run(tmp_path, client, tag="comment")["status"] == "observed"
+    window = hn._observed_scope(tag="comment", days=14, limit=10, observed_at=NOW)
+    key = hn._key(QUERY, "comment", 10, window)
+    db = BudgetCache(tmp_path)
+    original = db.cached(key)
+    row = original["records"][0]
+    db.save(key, {**original, "records": [{**row, "story_id": row["item_id"]}]}, hn.CACHE_TTL_SECONDS)
+    out = run(tmp_path, client, tag="comment")
+    assert out["cache_hit"] is False
+    assert out["records"][0]["story_id"] == str(comment()["story_id"])
+    assert len(client.calls) == 2
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("tag", ["story", "comment"])
 def test_conflicting_item_ids_are_excluded_independent_of_order(tmp_path, reverse, tag):
