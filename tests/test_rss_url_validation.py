@@ -36,3 +36,15 @@ def test_rejects_c1_controls_and_surrogates_in_article_query():
             f"https://news.google.com/rss/articles/ABC123?x={chr(codepoint)}"
         )
     assert is_google_news_rss_url("https://news.google.com/rss/articles/ABC123?oc=5&hl=en-US")
+
+
+def test_rejects_raw_invisible_unicode_in_article_query():
+    for codepoint in (0xAD, 0x200B, 0x200E, 0x202E, 0x2066, 0x2069, 0xFEFF):
+        assert not is_google_news_rss_url(
+            f"https://news.google.com/rss/articles/ABC123?x={chr(codepoint)}"
+        ), hex(codepoint)
+
+
+def test_preserves_printable_and_percent_encoded_query_values():
+    assert is_google_news_rss_url("https://news.google.com/rss/articles/ABC123?x=%E2%80%8B")
+    assert is_google_news_rss_url("https://news.google.com/rss/articles/ABC123?x=caf\u00e9&oc=5")
