@@ -139,6 +139,64 @@ def test_normalized_trend_series_only_attaches_exact_term_and_target_country():
     assert mismatch["keyword_evidence"]["attached_idea_count"] == 0
 
 
+@pytest.mark.parametrize("variant", [
+    lambda term: term.upper(),
+    lambda term: term.replace(" ", "  ", 1),
+    lambda term: term.replace(" ", "\t", 1),
+    lambda term: " " + term,
+])
+def test_keyword_evidence_does_not_attach_after_lossy_normalization(variant):
+    term = "incorrect information on your report"
+    points = [
+        {"date": (DAY - timedelta(days=9-i)).isoformat(), "value": 10+i*4}
+        for i in range(10)
+    ]
+    report = ideas.build_idea_map(
+        source(), keyword_evidence={"keyword": variant(term), "market": "US", "points": points},
+    )
+    assert report["keyword_evidence"]["attached_idea_count"] == 0
+    entry = report["ideas"][1]["keyword_hypotheses"][0]
+    assert "normalized_series_observation_count" not in entry
+
+
+@pytest.mark.parametrize("execute", [False, True])
+@pytest.mark.parametrize(("overrides", "error"), [
+    ({"market": "us"}, "exact term and ISO market"),
+    ({"points": [{"date": NOW, "value": "50"}]}, "valid date and interest value"),
+    ({"unexpected": True}, "Unknown keyword evidence fields"),
+])
+def test_discovery_validates_keyword_evidence_before_provider_planning(monkeypatch, execute, overrides, error):
+    def unexpected_provider(*args, **kwargs):
+        pytest.fail("Invalid keyword evidence must not reach provider planning or collection")
+
+    monkeypatch.setattr(discovery, "plan_source", unexpected_provider)
+    monkeypatch.setattr(discovery, "collect", unexpected_provider)
+    with pytest.raises(ValueError, match=error):
+        discovery.discover_current(
+            execute=execute, workflow_briefs=True, idea_map=True,
+            keyword_evidence={"keyword": "credit reporting", "market": "US", "points": [], **overrides},
+        )
+
+
+def test_cli_rejects_invalid_keyword_series_without_provider_requests(tmp_path, monkeypatch):
+    path = tmp_path / "keyword.json"
+    path.write_text(json.dumps({
+        "keyword": "credit reporting", "market": "US",
+        "points": [{"date": NOW, "value": 101}],
+    }), encoding="utf-8")
+
+    def unexpected_collection(*args, **kwargs):
+        pytest.fail("Invalid keyword series must not consume provider requests")
+
+    monkeypatch.setattr(discovery, "collect", unexpected_collection)
+    result = CliRunner().invoke(cli, [
+        "intelligence", "discover", "--workflow-briefs", "--idea-map",
+        "--keyword-evidence-file", str(path), "--execute",
+    ])
+    assert result.exit_code == 1, result.output
+    assert "invalid 0-100 score" in result.output
+
+
 def test_bad_keyword_series_invalid_finite_and_oversize_rejected():
     term = "incorrect information on your report"
     with pytest.raises(ValueError):

@@ -1034,6 +1034,11 @@ def discover_current(
         raise ValueError("keyword_probe must be a boolean")
     if keyword_probe and not idea_map:
         raise ValueError("--keyword-probe requires --idea-map")
+    if keyword_evidence is not None:
+        from mcp_trendpulse.intelligence_idea_map import _validate_trend_evidence
+
+        # Reject malformed offline evidence before planning or spending provider quota.
+        _validate_trend_evidence(keyword_evidence)
     now = date.today()
     first = now - timedelta(days=lookback_days - 1)
     plans = [

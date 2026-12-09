@@ -1118,8 +1118,10 @@ uppercase `market`, and a dated `points` series containing 0–100
 normalized, complete trend observations. It uses Trend Watch's existing
 offline validation and freshness/cadence checks. The CLI bounds the file
 read and rejects ambiguous JSON (including duplicate keys, non-finite or
-underflowing numbers, and invalid Unicode) before discovery. Results attach only
-when the term **and country** exactly match a proposed keyword. The
+underflowing numbers, and invalid Unicode). The complete series is validated
+before provider planning or collection. Results attach only when the term
+**and country** exactly match a proposed keyword, without rewriting the supplied
+term (including its case or whitespace). The
 series is operator-supplied and provider provenance is **not**
 independently verified; normalized Google Trends interest is not
 absolute keyword search volume and cannot by itself establish a paid
