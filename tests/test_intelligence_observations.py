@@ -90,6 +90,74 @@ def test_company_names_never_override_nonmatching_official_identifiers(num, auth
     assert match["name_only_matches_promoted"] == 0
 
 
+@pytest.mark.parametrize("authority", [[], {"id": "RA000585"}, ["RA000585"], None, 585])
+@pytest.mark.parametrize("field", ["registeredAt", "registrationAuthority"])
+def test_malformed_registration_authority_keeps_lei_without_registry_join(authority, field):
+    malformed = lei(authority=authority)
+    entity = malformed["attributes"]["entity"]
+    entity[field] = entity.pop("registeredAt")
+    valid = lei()
+    valid["id"] = "529900EXAMPLE1234568"
+    result = review([
+        observed("companies_house", [company()]),
+        observed("gleif", [malformed, valid]),
+        observed("openalex", [research()]),
+    ])
+    assert result["records_reviewed"] == 4
+    assert [row["lei"] for row in result["exact_registry_matches"]] == [valid["id"]]
+    row = next(row for row in result["sample_records"] if row["id"] == malformed["id"])
+    assert row["registration_authority"] == ""
+    assert row["company_number"] == ""
+
+
+@pytest.mark.parametrize("value", [[], {}, ["gleif"], {"value": "observed"}])
+@pytest.mark.parametrize("field,message", [("source", "Unsupported source"), ("status", "Unknown source response status")])
+def test_malformed_snapshot_discriminators_raise_validation_error(field, message, value):
+    snapshot = observed("gleif", [lei()])
+    snapshot[field] = value
+    with pytest.raises(ValueError, match=message):
+        review([snapshot])
+
+
+@pytest.mark.parametrize("invalid,normalized", [
+    ("\u017fC123456", "SC123456"),
+    ("\u00df123456", "SS123456"),
+])
+@pytest.mark.parametrize("malformed_source", ["companies_house", "gleif"])
+def test_non_ascii_registry_number_cannot_create_exact_join(invalid, normalized, malformed_source):
+    company_number = invalid if malformed_source == "companies_house" else normalized
+    registered_as = invalid if malformed_source == "gleif" else normalized
+    result = review([
+        observed("companies_house", [company(company_number)]),
+        observed("gleif", [lei(registered_as)]),
+    ])
+    assert result["exact_registry_matches"] == []
+    if malformed_source == "gleif":
+        assert result["records_reviewed"] == 2
+        assert result["sample_records"][1]["company_number"] == ""
+    else:
+        assert result["records_reviewed"] == 1
+
+
+def test_non_ascii_lei_is_not_promoted_to_ascii_identifier():
+    malformed = lei()
+    malformed["id"] = "529900EXAMPLE123456\u017f"
+    result = review([observed("gleif", [malformed, lei()])])
+    assert result["records_reviewed"] == 1
+    assert result["sample_records"][0]["lei"] == lei()["id"]
+
+
+def test_ascii_registry_identifiers_preserve_case_and_whitespace_normalization():
+    valid = lei(" sc123456 ")
+    valid["id"] = valid["id"].lower()
+    result = review([
+        observed("companies_house", [company(" sc123456 ")]),
+        observed("gleif", [valid]),
+    ])
+    assert result["exact_registry_matches"][0]["companies_house_number"] == "SC123456"
+    assert result["exact_registry_matches"][0]["lei"] == lei()["id"]
+
+
 def test_names_differ_but_exact_registry_identifiers_require_review():
     result = review([
         observed("companies_house", [company(name="EXAMPLE LTD")]),
@@ -239,6 +307,43 @@ def test_large_input_refused():
 def test_cannot_claim_temporal_change_from_old_record():
     x = review([observed("openalex", [research("2017-06-01")])])
     assert x["dated_recent_sample_records"] == 0
+
+
+@pytest.mark.parametrize("value", [
+    "2026-11-18garbage", "2026-11-18T25:00:00Z",
+    "2026-11-18T12:60:00Z", "2026-11-18+01:99",
+    "2026-11-18T12:00:00+24:00", "2026-02-30",
+])
+def test_invalid_provider_dates_remain_undated(value):
+    result = review([observed("openalex", [research(value)])])
+    assert result["records_reviewed"] == 1
+    assert result["sample_records"][0]["event_date"] is None
+    assert result["dated_recent_sample_records"] == 0
+
+
+@pytest.mark.parametrize("value", [
+    "2026-11-18", "2026-11-18+01:00", "2026-11-18Z",
+    "2026-11-18T00:01:02.123456789+02:00", "2026-11-18T23:59:59Z",
+])
+def test_valid_provider_dates_preserve_published_calendar_day(value):
+    result = review([observed("openalex", [research(value)])])
+    assert result["sample_records"][0]["event_date"] == "2026-11-18"
+    assert result["dated_recent_sample_records"] == 1
+
+
+def test_ted_deadlines_reject_invalid_suffixes_and_keep_valid_future_dates():
+    result = review([observed("ted", [{
+        "publication-number": "123456-2026",
+        "publication-date": "2026-11-18+01:00",
+        "deadline-receipt-tender-date-lot": [
+            "2026-12-28garbage", "2026-12-25T10:99:00Z",
+            "2026-12-21+01:00", "2026-12-20T12:00:00Z",
+            "2026-12-21", "2026-02-30",
+        ],
+    }])])
+    record = result["sample_records"][0]
+    assert record["event_date"] == "2026-11-18"
+    assert record["lot_deadline_dates"] == ["2026-12-20", "2026-12-21"]
 
 
 def test_all_eighteen_lanes_have_explicit_partial_topic_coverage():

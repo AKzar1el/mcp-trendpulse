@@ -1,12 +1,15 @@
 """Seedless product hypotheses and source-to-keyword provenance guardrails."""
 from __future__ import annotations
 
+import io
 import json
+from contextlib import contextmanager
 from datetime import date, timedelta
 
 import pytest
 from click.testing import CliRunner
 
+from mcp_trendpulse import evidence_json
 from mcp_trendpulse import intelligence_discovery as discovery
 from mcp_trendpulse import intelligence_idea_map as ideas
 from mcp_trendpulse.cli import cli
@@ -136,6 +139,64 @@ def test_normalized_trend_series_only_attaches_exact_term_and_target_country():
     assert mismatch["keyword_evidence"]["attached_idea_count"] == 0
 
 
+@pytest.mark.parametrize("variant", [
+    lambda term: term.upper(),
+    lambda term: term.replace(" ", "  ", 1),
+    lambda term: term.replace(" ", "\t", 1),
+    lambda term: " " + term,
+])
+def test_keyword_evidence_does_not_attach_after_lossy_normalization(variant):
+    term = "incorrect information on your report"
+    points = [
+        {"date": (DAY - timedelta(days=9-i)).isoformat(), "value": 10+i*4}
+        for i in range(10)
+    ]
+    report = ideas.build_idea_map(
+        source(), keyword_evidence={"keyword": variant(term), "market": "US", "points": points},
+    )
+    assert report["keyword_evidence"]["attached_idea_count"] == 0
+    entry = report["ideas"][1]["keyword_hypotheses"][0]
+    assert "normalized_series_observation_count" not in entry
+
+
+@pytest.mark.parametrize("execute", [False, True])
+@pytest.mark.parametrize(("overrides", "error"), [
+    ({"market": "us"}, "exact term and ISO market"),
+    ({"points": [{"date": NOW, "value": "50"}]}, "valid date and interest value"),
+    ({"unexpected": True}, "Unknown keyword evidence fields"),
+])
+def test_discovery_validates_keyword_evidence_before_provider_planning(monkeypatch, execute, overrides, error):
+    def unexpected_provider(*args, **kwargs):
+        pytest.fail("Invalid keyword evidence must not reach provider planning or collection")
+
+    monkeypatch.setattr(discovery, "plan_source", unexpected_provider)
+    monkeypatch.setattr(discovery, "collect", unexpected_provider)
+    with pytest.raises(ValueError, match=error):
+        discovery.discover_current(
+            execute=execute, workflow_briefs=True, idea_map=True,
+            keyword_evidence={"keyword": "credit reporting", "market": "US", "points": [], **overrides},
+        )
+
+
+def test_cli_rejects_invalid_keyword_series_without_provider_requests(tmp_path, monkeypatch):
+    path = tmp_path / "keyword.json"
+    path.write_text(json.dumps({
+        "keyword": "credit reporting", "market": "US",
+        "points": [{"date": NOW, "value": 101}],
+    }), encoding="utf-8")
+
+    def unexpected_collection(*args, **kwargs):
+        pytest.fail("Invalid keyword series must not consume provider requests")
+
+    monkeypatch.setattr(discovery, "collect", unexpected_collection)
+    result = CliRunner().invoke(cli, [
+        "intelligence", "discover", "--workflow-briefs", "--idea-map",
+        "--keyword-evidence-file", str(path), "--execute",
+    ])
+    assert result.exit_code == 1, result.output
+    assert "invalid 0-100 score" in result.output
+
+
 def test_bad_keyword_series_invalid_finite_and_oversize_rejected():
     term = "incorrect information on your report"
     with pytest.raises(ValueError):
@@ -153,6 +214,25 @@ def test_bad_keyword_series_invalid_finite_and_oversize_rejected():
             "keyword": term, "market": "US",
             "points": [{"date": NOW, "value": 1}] * 530,
         })
+
+
+@pytest.mark.parametrize("depth", [65, 2000])
+def test_direct_keyword_evidence_rejects_excessive_nesting_before_planning(monkeypatch, depth):
+    note = []
+    for _ in range(depth):
+        note = [note]
+
+    def unexpected_provider(*args, **kwargs):
+        pytest.fail("Invalid evidence must not reach provider planning or collection")
+
+    monkeypatch.setattr(discovery, "plan_source", unexpected_provider)
+    monkeypatch.setattr(discovery, "collect", unexpected_provider)
+    evidence = {"keyword": "credit reporting", "market": "US", "points": [], "source_note": note}
+    with pytest.raises(ValueError, match="nesting depth"):
+        discovery.discover_current(execute=True, workflow_briefs=True, idea_map=True,
+                                   keyword_evidence=evidence)
+    with pytest.raises(ValueError, match="nesting depth"):
+        ideas.build_idea_map(source(), keyword_evidence=evidence)
 
 
 def test_opt_in_plan_and_no_network_default(monkeypatch):
@@ -216,3 +296,59 @@ def test_cli_option_and_locally_supplied_keyword_evidence(tmp_path, monkeypatch)
     bad = runner.invoke(cli, ["intelligence", "discover", "--workflow-briefs", "--idea-map",
                               "--keyword-evidence-file", str(oversize)])
     assert bad.exit_code != 0
+
+
+@pytest.mark.parametrize(("payload", "error"), [
+    (b'{"keyword":"first","keyword":"second","market":"US","points":[]}', "Duplicate JSON key"),
+    (b'{"keyword":"term","market":"US","points":[{"value":1,"value":2}]}', "Duplicate JSON key"),
+    (b'{"keyword":"term","market":"US","points":[{"value":1e-9999}]}', "underflows to zero"),
+    (b'{"keyword":"term","market":"US","points":[],"source_note":"\\ud800"}', "Invalid Unicode surrogate"),
+    (b'[' * 65 + b'0' + b']' * 65, "nesting depth"),
+    (b'null', "Keyword evidence must be an object"),
+])
+def test_cli_rejects_ambiguous_keyword_evidence_before_discovery(tmp_path, monkeypatch, payload, error):
+    path = tmp_path / "keyword.json"
+    path.write_bytes(payload)
+
+    def unexpected_discovery(**kwargs):
+        pytest.fail("Invalid evidence must not reach discovery")
+
+    monkeypatch.setattr(discovery, "discover_current", unexpected_discovery)
+    result = CliRunner().invoke(cli, ["intelligence", "discover", "--workflow-briefs", "--idea-map",
+                                     "--keyword-evidence-file", str(path), "--execute"])
+    assert result.exit_code == 1, result.output
+    assert error in result.output
+
+
+@pytest.mark.parametrize("extra_bytes", [0, 1])
+def test_cli_bounds_keyword_evidence_read_if_file_grows(tmp_path, monkeypatch, extra_bytes):
+    path = tmp_path / "growing.json"
+    payload = b'{"keyword":"term","market":"US","points":[]}'
+    path.write_bytes(payload)
+    contents = payload.ljust(ideas.MAX_EVIDENCE_BYTES + extra_bytes, b" ")
+    original_open = evidence_json.open_regular_evidence
+    reads = []
+
+    class EvidenceReader(io.BytesIO):
+        def read(self, size=-1):
+            reads.append(size)
+            return super().read(size)
+
+    @contextmanager
+    def open_evidence(candidate):
+        with original_open(candidate) as (handle, file_stat):
+            if candidate == path:
+                with EvidenceReader(contents) as reader:
+                    yield reader, file_stat
+            else:
+                yield handle, file_stat
+
+    monkeypatch.setattr(evidence_json, "open_regular_evidence", open_evidence)
+    result = CliRunner().invoke(cli, ["intelligence", "discover", "--workflow-briefs", "--idea-map",
+                                     "--keyword-evidence-file", str(path)])
+    assert reads == [ideas.MAX_EVIDENCE_BYTES + 1]
+    if extra_bytes:
+        assert result.exit_code == 1
+        assert "Keyword evidence exceeds 64 KiB" in result.output
+    else:
+        assert result.exit_code == 0, result.output

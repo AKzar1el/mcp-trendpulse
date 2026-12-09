@@ -197,4 +197,3 @@ async def test_timing_summary_covers_matches_outside_preview(monkeypatch):
     totals = row["news_link_counts"]["all_matching_timestamp_record_counts"]["publication_timing"]
     assert totals == {"before_period": 1, "within_period": 0, "after_period": 1}
     assert [h["status"] for h in row["alternative_hypotheses"][:2]] == ["temporal_context_only"]*2
-

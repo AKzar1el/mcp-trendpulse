@@ -282,4 +282,3 @@ def test_context_preflight_rejects_bad_goal_or_future_context_before_adapter_io(
             {"topic": "zod", "snapshot": {"source": "openalex", "status": "observed",
                                          "retrieved_at": "2026-11-29T12:00:00Z"}},
         ])
-

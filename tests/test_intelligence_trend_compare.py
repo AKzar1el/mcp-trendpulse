@@ -174,4 +174,3 @@ def test_geographical_matching_checks_capture_anchor_for_every_period():
     assert all(x["series_id"] for x in g)
     assert all(x["first_upshift_following_window_end"] > x["first_upshift_boundary_candidate"] for x in g)
     assert not any(x["seasonality_excluded_as_explanation"] for x in g)
-

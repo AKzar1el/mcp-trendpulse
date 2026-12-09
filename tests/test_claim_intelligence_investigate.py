@@ -263,4 +263,3 @@ async def test_full_extraction_receipt_and_markdown_preserve_polarity_attributio
     markdown = integrated.format_claim_investigation_markdown(r)
     assert "polarity: negated" in markdown and "attribution: Example reporter" in markdown
     assert "geography: Example region" in markdown and "qualifiers: preliminary" in markdown
-

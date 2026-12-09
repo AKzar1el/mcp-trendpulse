@@ -1116,8 +1116,12 @@ An optional `--keyword-evidence-file` (<=64 KiB) accepts exactly the
 existing Trend Watch JSON contract: one `keyword`, one two-letter
 uppercase `market`, and a dated `points` series containing 0–100
 normalized, complete trend observations. It uses Trend Watch's existing
-offline validation and freshness/cadence checks. Results attach only
-when the term **and country** exactly match a proposed keyword. The
+offline validation and freshness/cadence checks. The CLI bounds the file
+read and rejects ambiguous JSON (including duplicate keys, non-finite or
+underflowing numbers, and invalid Unicode). The complete series is validated
+before provider planning or collection. Results attach only when the term
+**and country** exactly match a proposed keyword, without rewriting the supplied
+term (including its case or whitespace). The
 series is operator-supplied and provider provenance is **not**
 independently verified; normalized Google Trends interest is not
 absolute keyword search volume and cannot by itself establish a paid
@@ -1196,8 +1200,12 @@ Unknown upstream error text, response bodies and credential-bearing strings
 are never copied into user-facing output. The original provider budget,
 cache, requests, research classification and candidate ranking are unchanged.
 A failed or incomplete source is NOT evidence of zero underlying demand.
-The observed CORDIS failure's exact cause remains unverified until a fresh
-safe diagnostic is available.
+On 2026-12-06, a bounded local query returned HTTP 302 to CORDIS's own
+OAuth login route. The collector reports this known redirect as
+`access_gate: authentication_required` while retaining `unavailable` and the
+HTTP status. The redirect is not followed, its query string is not exposed,
+and the live cross-source smoke still fails when a required provider is
+unavailable. This does not establish a permanent change to CORDIS access.
 
 ### Independent follow-up must not depend on promotion to the growth watchlist (2026-11-20)
 

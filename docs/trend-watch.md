@@ -63,7 +63,9 @@ the operator's responsibility.
 
 The data must be one market and one term, chronologically sorted, with valid
 ISO dates and normalized scores 0–100. Rows marked `isPartial: true` are
-excluded. Maximum size 256 KiB / 520 observations. Never treat interest
+excluded. Scores must be JSON numbers, not quoted numeric strings or booleans,
+including on partial rows. Watch CLI evidence must be a regular file, not a
+pipe or device. Maximum size 256 KiB / 520 observations. Never treat interest
 scores as absolute keyword volumes. Keep normalization and timeframe
 consistent across both comparison windows.
 
@@ -182,9 +184,11 @@ this one file. It never polls a provider, records an alert, or sends a message.
 The evaluator compares average interest across the latest `window` complete
 points with the preceding `window` points. It only triggers if the relative
 growth and minimum current interest meet your thresholds. An entirely zero
-baseline produces `zero_baseline`, **not** an infinite-growth alert. Repeating
-the same evidence cannot trigger again; the configured cooldown also prevents
-rapid retriggers on newer observations. SQLite transactions make alert
+baseline produces `zero_baseline`, **not** an infinite-growth alert. A positive
+baseline so small that the percentage overflows produces `nonfinite_growth`,
+with null growth and no alert or cooldown change. Repeating the same evidence
+cannot trigger again; the configured cooldown also prevents rapid retriggers
+on newer observations. SQLite transactions make alert
 recording safe when multiple local agents evaluate the same rule concurrently.
 
 The decision is labeled *user-supplied, not independently verified*. It may

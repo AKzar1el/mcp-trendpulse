@@ -288,4 +288,3 @@ def test_reingestion_after_expiry_does_not_restore_old_local_availability(tmp_pa
     assert result["expired_purged"] == result["inserted"] == 1
     assert export(db)["signals"] == []
     assert export(db, DAY2)["signals"][0]["available_at"].startswith("2026-11-29")
-

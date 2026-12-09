@@ -2,11 +2,15 @@ import csv
 import errno
 import io
 import json
+import os
+import stat
 import sys
+from contextlib import redirect_stdout
 from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+from click import ClickException
 from click.testing import CliRunner
 import pytest
 from types import SimpleNamespace
@@ -31,6 +35,75 @@ class MockArticle:
     publish_date = "2026-08-20"
     top_image = "https://example.com/image.jpg"
     summary = "CLI summary"
+
+
+class _SimulatedTTY(io.StringIO):
+    def isatty(self):
+        return True
+
+
+@pytest.mark.parametrize("tty", [False, True])
+@pytest.mark.parametrize("field", ["title", "meta_site_name", "publish_date"])
+def test_rss_text_cannot_emit_terminal_controls_or_forged_labels(field, tty):
+    injected = "safe\x1b[2J\r\b\nPublisher: forged\x9b31m\x1b]0;fake\x07"
+    item = {
+        "title": "Headline", "url": "https://news.google.com/rss/articles/valid",
+        "meta_site_name": "Publisher", "publish_date": "2026-11-23",
+        "meta_data": {"source": "google_news_rss", "content_level": "rss_headline_only"},
+    }
+    item[field] = injected
+    output = _SimulatedTTY() if tty else io.StringIO()
+    if field == "publish_date":
+        # Invalid dates now fail before any terminal output is emitted.
+        with redirect_stdout(output), pytest.raises(ClickException, match="Invalid RSS headline publication date"):
+            cli_module.print_rss_headlines([item], output_format="text")
+        assert output.getvalue() == ""
+        return
+    with redirect_stdout(output):
+        cli_module.print_rss_headlines([item], output_format="text")
+    rendered = output.getvalue()
+
+    assert all(char not in rendered for char in ("\x1b", "\r", "\b", "\x9b", "\x07"))
+    assert "\\x1b[2J" in rendered
+    assert "\\nPublisher: forged" in rendered
+    assert not any(line == "Publisher: forged" for line in rendered.splitlines())
+    assert "Content level: rss_headline_only" in rendered
+
+
+@pytest.mark.parametrize("tty", [False, True])
+@pytest.mark.parametrize("field", ["title", "original_url", "authors", "publish_date", "top_image", "summary"])
+def test_article_text_cannot_emit_terminal_controls_or_forged_labels(field, tty):
+    injected = "safe\x1b[2J\r\b\nTitle: forged\x9b31m\x1b]0;fake\x07"
+    article = SimpleNamespace(
+        title="Headline", original_url="https://example.com/article", authors=["Example"],
+        publish_date="2026-11-23", top_image="https://example.com/image", summary="Summary",
+    )
+    setattr(article, field, injected)
+    output = _SimulatedTTY() if tty else io.StringIO()
+    with redirect_stdout(output):
+        cli_module.print_articles([article])
+    rendered = output.getvalue()
+
+    assert all(char not in rendered for char in ("\x1b", "\r", "\b", "\x9b", "\x07"))
+    assert "\\x1b[2J" in rendered
+    assert not any(line == "Title: forged" for line in rendered.splitlines())
+    if field == "summary":
+        assert "\n    Title: forged" in rendered
+    else:
+        assert "\\nTitle: forged" in rendered
+
+
+def test_rss_json_preserves_raw_evidence_when_text_display_is_escaped():
+    raw_title = "Headline\x1b[2J\nAnother line"
+    item = {
+        "title": raw_title, "url": "https://news.google.com/rss/articles/valid",
+        "meta_site_name": "Publisher", "publish_date": "2026-11-23",
+        "meta_data": {"source": "google_news_rss", "content_level": "rss_headline_only"},
+    }
+    output = io.StringIO()
+    with redirect_stdout(output):
+        cli_module.print_rss_headlines([item], output_format="json")
+    assert json.loads(output.getvalue())["headlines"][0]["title"] == raw_title
 
 
 def test_keyword_command_emits_article_fields_and_result_count():
@@ -1679,13 +1752,16 @@ def test_brief_pack_does_not_treat_invalid_dates_as_latest_observations():
 
 @pytest.mark.parametrize("output_format", ["json", "markdown"])
 @pytest.mark.parametrize("allow_partial", [False, True])
-def test_brief_pack_uses_latest_valid_index_not_later_invalid_value(output_format, allow_partial):
+@pytest.mark.parametrize("invalid_value", [101, 10**400, -(10**400)], ids=["range", "overflow", "negative-overflow"])
+def test_brief_pack_uses_latest_valid_index_not_later_invalid_value(output_format, allow_partial, invalid_value):
     providers = FakeBriefProviders()
     providers.trends.get_trends = AsyncMock(return_value=[
         {"date": "2026-11-14", "keyword": "ChatGPT", "value": 75},
-        {"date": "2026-11-15", "keyword": "ChatGPT", "value": 101},
+        {"date": "2026-11-15", "keyword": "ChatGPT", "value": invalid_value},
     ])
-    providers.trends.get_growth = AsyncMock(return_value=[])
+    providers.trends.get_growth = AsyncMock(return_value=[
+        {"keyword": "ChatGPT", "growth": {"3M": 10**400, "1Y": -(10**400)}},
+    ])
     args = [
         "brief-pack", "--keyword", "ChatGPT", "--market", "US",
         "--timeframe", "today 5-y", "--format", output_format,
@@ -1701,6 +1777,8 @@ def test_brief_pack_uses_latest_valid_index_not_later_invalid_value(output_forma
         assert evidence["markets"][0]["latest_complete_trends_point"] == "2026-11-14"
         assert evidence["markets"][0]["keywords"][0]["latest_index"] == 75.0
         assert evidence["markets"][0]["keywords"][0]["latest_observation"] == "2026-11-14"
+        assert evidence["markets"][0]["keywords"][0]["growth_3m_pct"] is None
+        assert evidence["markets"][0]["keywords"][0]["growth_1y_pct"] is None
         assert any(
             "Excluded 1 Trends observation with invalid relative-interest indices" in warning
             for warning in evidence["markets"][0]["warnings"]
@@ -1958,6 +2036,251 @@ def test_cli_rss_json_rejects_mixed_unlabeled_evidence_without_partial_document(
     assert "schema_version" not in result.output
 
 
+@pytest.mark.parametrize("output_format", ["text", "json", "csv"])
+@pytest.mark.parametrize("malformed", [None, [], {"title": False}, {"url": []},
+                                      {"publish_date": {}}, {"meta_site_name": 42}],
+                         ids=["null-row", "list-row", "title", "url", "date", "publisher"])
+def test_cli_rss_rejects_malformed_rows_before_output(output_format, malformed):
+    valid = {
+        "title": "Valid headline", "url": "https://news.google.com/rss/articles/valid",
+        "publish_date": "2026-11-19", "meta_site_name": "Publisher",
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    invalid = {**valid, **malformed} if isinstance(malformed, dict) else malformed
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[valid, invalid]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, ["top", "--headlines-only", "--format", output_format])
+    assert result.exit_code == 1
+    assert "Error: Invalid RSS headline metadata" in result.output
+    assert "Valid headline" not in result.output
+
+
+@pytest.mark.parametrize("malformed", [None, {}, "not a result list"])
+def test_cli_rss_rejects_malformed_result_collection(malformed):
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=malformed))
+    )):
+        result = CliRunner().invoke(cli_module.cli, ["top", "--headlines-only", "--format", "json"])
+    assert result.exit_code == 1
+    assert "Error: Invalid RSS headline result collection" in result.output
+    assert "schema_version" not in result.output
+
+
+@pytest.mark.parametrize("command, method", [
+    (["keyword", "python"], "get_rss_headlines_by_keyword"),
+    (["location", "London"], "get_rss_headlines_by_location"),
+    (["topic", "TECHNOLOGY"], "get_rss_headlines_by_topic"),
+    (["top"], "get_rss_headlines_for_top_news"),
+    (["site", "bbc.com"], "get_rss_headlines_by_site"),
+])
+@pytest.mark.parametrize("output_format, save_file", [
+    ("text", False), ("json", False), ("csv", False), ("json", True), ("csv", True),
+])
+def test_cli_rss_rejects_results_above_requested_limit(tmp_path, command, method, output_format, save_file):
+    rows = [
+        {"title": f"Headline {index}", "url": f"https://news.google.com/rss/articles/item{index}",
+         "publish_date": "2026-11-19", "meta_site_name": "Publisher",
+         "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"}}
+        for index in range(2)
+    ]
+    provider = AsyncMock(return_value=rows)
+    destination = tmp_path / f"headlines.{output_format}"
+    args = [*command, "--headlines-only", "--max-results", "1", "--format", output_format]
+    if save_file:
+        args.extend(["--output-file", str(destination)])
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(**{method: provider})
+    )):
+        result = CliRunner().invoke(cli_module.cli, args)
+    assert result.exit_code == 1
+    assert "Error: RSS headline result exceeds requested limit (1)." in result.output
+    assert result.stdout == ""
+    assert not destination.exists()
+    assert provider.await_args.kwargs["max_results"] == 1
+
+
+def test_cli_rss_accepts_result_at_requested_limit():
+    row = {"title": "Headline", "url": "https://news.google.com/rss/articles/item",
+           "publish_date": "2026-11-19", "meta_site_name": "Publisher",
+           "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"}}
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[row]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, [
+            "top", "--headlines-only", "--max-results", "1", "--format", "json",
+        ])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["count"] == 1
+
+
+@pytest.mark.parametrize("field", ["title", "url", "publish_date", "meta_site_name"])
+@pytest.mark.parametrize("output_format, save_file", [
+    ("text", False), ("json", False), ("csv", False), ("json", True), ("csv", True),
+])
+def test_cli_rss_rejects_invalid_unicode_before_output(tmp_path, field, output_format, save_file):
+    valid = {
+        "title": "Valid headline", "url": "https://news.google.com/rss/articles/valid",
+        "publish_date": "2026-11-19", "meta_site_name": "Publisher",
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    invalid = {**valid, field: "invalid\ud800"}
+    destination = tmp_path / f"headlines.{output_format}"
+    args = ["top", "--headlines-only", "--format", output_format]
+    if save_file:
+        args.extend(["--output-file", str(destination)])
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[valid, invalid]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, args)
+    assert result.exit_code == 1
+    assert "Error: Invalid RSS headline Unicode" in result.output
+    assert "Valid headline" not in result.output
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("output_format, save_file", [
+    ("text", False), ("json", False), ("csv", False), ("json", True), ("csv", True),
+])
+@pytest.mark.parametrize("invalid_url", [
+    "", "https://example.com/rss/articles/item", "http://news.google.com/rss/articles/item",
+    "https://news.google.com@evil.example/rss/articles/item", "https://news.google.com/rss/a",
+    "https://news.google.com/rss/articles/item\x1b[2J", "https://news.google.com/rss/articles/item#fragment",
+    "https://news.google.com/rss/articles/" + "a" * 2048,
+])
+def test_cli_rss_rejects_invalid_url_provenance_before_output(tmp_path, invalid_url, output_format, save_file):
+    valid = {
+        "title": "Valid headline", "url": "https://news.google.com/rss/articles/valid?hl=en-US",
+        "publish_date": "2026-11-19", "meta_site_name": "Publisher",
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    invalid = {**valid, "url": invalid_url}
+    destination = tmp_path / f"headlines.{output_format}"
+    args = ["top", "--headlines-only", "--format", output_format]
+    if save_file:
+        args.extend(["--output-file", str(destination)])
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[valid, invalid]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, args)
+    assert result.exit_code == 1
+    assert "Error: Invalid RSS headline URL" in result.output
+    assert result.stdout == ""
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("output_format, save_file", [
+    ("text", False), ("json", False), ("csv", False), ("json", True), ("csv", True),
+])
+@pytest.mark.parametrize("field, value", [
+    ("title", "x" * 501), ("title", " \t "), ("meta_site_name", "x" * 201),
+    ("meta_site_name", "   "), ("meta_site_name", "\u00a0\t"),
+    ("publish_date", "x" * 65),
+])
+def test_cli_rss_rejects_unbounded_metadata_before_output(tmp_path, field, value, output_format, save_file):
+    valid = {
+        "title": "Valid headline", "url": "https://news.google.com/rss/articles/valid",
+        "publish_date": "2026-11-19", "meta_site_name": "Publisher",
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    invalid = {**valid, field: value}
+    destination = tmp_path / f"headlines.{output_format}"
+    args = ["top", "--headlines-only", "--format", output_format]
+    if save_file:
+        args.extend(["--output-file", str(destination)])
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[valid, invalid]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, args)
+    assert result.exit_code == 1
+    assert "Error: Invalid RSS headline text bounds" in result.output
+    assert result.stdout == ""
+    assert not destination.exists()
+
+
+def test_cli_rss_accepts_metadata_at_text_bounds():
+    row = {
+        "title": "x" * 500, "url": "https://news.google.com/rss/articles/valid",
+        "publish_date": "2026-11-19", "meta_site_name": "x" * 200,
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[row]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, ["top", "--headlines-only", "--format", "json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["headlines"][0]["title"] == row["title"]
+    assert json.loads(result.stdout)["headlines"][0]["publisher"] == row["meta_site_name"]
+
+
+@pytest.mark.parametrize("publisher", [None, "", " Example News ", "\u65b0\u95fb"])
+def test_cli_rss_publisher_round_trips_to_offline_review(publisher):
+    from mcp_trendpulse.rss_review import review_saved_rss_headlines
+
+    row = {
+        "title": "Valid headline", "url": "https://news.google.com/rss/articles/valid",
+        "publish_date": "2026-11-19", "meta_site_name": publisher,
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[row]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, ["top", "--headlines-only", "--format", "json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["headlines"][0]["publisher"] == publisher
+    report, needs_attention = review_saved_rss_headlines(result.stdout.encode("utf-8"), output_format="json")
+    assert json.loads(report)["headlines"][0]["publisher"] == (publisher or None)
+    assert needs_attention is (not publisher)
+
+
+@pytest.mark.parametrize("output_format, save_file", [
+    ("text", False), ("json", False), ("csv", False), ("json", True), ("csv", True),
+])
+@pytest.mark.parametrize("date", [
+    "not a date", "2026-02-30", "2026-11-19T24:00:00Z",
+    "2026-11-19T12:00:00+01:60", "2026-11-19\n",
+])
+def test_cli_rss_rejects_malformed_publication_date(tmp_path, date, output_format, save_file):
+    valid = {
+        "title": "Valid headline", "url": "https://news.google.com/rss/articles/valid",
+        "publish_date": "2026-11-19", "meta_site_name": "Publisher",
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    invalid = {**valid, "publish_date": date}
+    destination = tmp_path / f"headlines.{output_format}"
+    args = ["top", "--headlines-only", "--format", output_format]
+    if save_file:
+        args.extend(["--output-file", str(destination)])
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[valid, invalid]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, args)
+    assert result.exit_code == 1
+    assert "Error: Invalid RSS headline publication date" in result.output
+    assert result.stdout == ""
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("date", ["", "2024-02-29", "2026-11-19T12:00:00.123456789Z",
+                                  "2026-11-19 12:00-03:30"])
+def test_cli_rss_publication_date_round_trips_to_offline_review(date):
+    from mcp_trendpulse.rss_review import review_saved_rss_headlines
+
+    row = {
+        "title": "Valid headline", "url": "https://news.google.com/rss/articles/valid",
+        "publish_date": date, "meta_site_name": "Publisher",
+        "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
+    }
+    with patch("mcp_trendpulse.cli.get_provider_set", return_value=SimpleNamespace(
+        news=SimpleNamespace(get_rss_headlines_for_top_news=AsyncMock(return_value=[row]))
+    )):
+        result = CliRunner().invoke(cli_module.cli, ["top", "--headlines-only", "--format", "json"])
+    assert result.exit_code == 0, result.output
+    report, needs_attention = review_saved_rss_headlines(result.stdout.encode("utf-8"), output_format="json")
+    assert json.loads(report)["headlines"][0]["publish_date"] == (date or None)
+    assert needs_attention is (date == "")
+
+
 @pytest.mark.parametrize(
     ("command", "method"),
     [
@@ -1970,7 +2293,7 @@ def test_cli_rss_json_rejects_mixed_unlabeled_evidence_without_partial_document(
 )
 def test_cli_rss_csv_spreadsheet_safe_metadata_only(command, method):
     headline = {
-        "title": " \t=HYPERLINK(\"https://example.com\")", "url": "https://news.google.com/rss/a",
+        "title": " \t=HYPERLINK(\"https://example.com\")", "url": "https://news.google.com/rss/articles/a",
         "meta_site_name": "+Unsafe publisher", "publish_date": "2026-10-25T09:00:00+00:00",
         "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
         "summary": "forbidden article summary", "text": "forbidden article text",
@@ -2025,7 +2348,7 @@ def test_cli_rss_csv_empty_result_has_header_and_no_footer():
 
 def test_cli_rss_csv_rejects_unlabeled_evidence_without_partial_output():
     valid = {
-        "title": "Valid", "url": "https://news.google.com/rss/a", "publish_date": "2026-10-25",
+        "title": "Valid", "url": "https://news.google.com/rss/articles/a", "publish_date": "2026-10-25",
         "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
     }
     invalid = {**valid, "meta_data": {"content_level": "article_full", "source": "google_news_rss"}}
@@ -2149,7 +2472,7 @@ def test_cli_rss_output_file_rejects_missing_parent_before_provider(tmp_path):
 
 def test_cli_rss_output_file_invalid_evidence_never_creates_partial_file(tmp_path):
     valid = {
-        "title": "Valid", "url": "https://news.google.com/rss/a", "publish_date": "2026-11-19",
+        "title": "Valid", "url": "https://news.google.com/rss/articles/a", "publish_date": "2026-11-19",
         "meta_data": {"content_level": "rss_headline_only", "source": "google_news_rss"},
     }
     invalid = {**valid, "meta_data": {"content_level": "article_full", "source": "google_news_rss"}}
@@ -2228,6 +2551,170 @@ def _saved_mock_brief(tmp_path):
         ])
     assert result.exit_code == 0, result.output
     return target
+
+
+@pytest.mark.parametrize("command", ["brief-review", "brief-compare", "brief-audit"])
+@pytest.mark.parametrize("field", ["latest_observation", "latest_complete_trends_point"])
+@pytest.mark.parametrize("value", ["2026-11-19T10:00:00+00:99", "2026-11-19T10:00:00-01:60"])
+def test_saved_brief_rejects_normalized_invalid_offsets(tmp_path, command, field, value):
+    before = _saved_mock_brief(tmp_path)
+    invalid = tmp_path / "invalid.json"
+    data = json.loads(before.read_text(encoding="utf-8"))
+    market = data["markets"][0]
+    record = market["keywords"][0] if field == "latest_observation" else market
+    record[field] = value
+    invalid.write_text(json.dumps(data), encoding="utf-8")
+    destination = tmp_path / "report.json"
+    if command == "brief-compare":
+        args = [command, "--before", str(before), "--after", str(invalid)]
+    else:
+        args = [command, "--evidence", str(invalid)]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [*args, "--format", "json", "--output-file", str(destination)])
+    assert result.exit_code == 1, result.output
+    assert "Invalid evidence observation date" in result.output
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("value", [
+    "2026-11-19T10:00:00+00:99",
+    "2026-11-19T10:00:00-01:60",
+    "2026-02-30T10:00:00Z",
+    "0001-01-01T00:00:00+01:00",
+    "9999-12-31T23:59:59-01:00",
+])
+def test_brief_observation_time_rejects_invalid_or_unrepresentable_dates(value):
+    assert cli_module._brief_observation_time(value) is None
+
+
+@pytest.mark.parametrize("value, label", [
+    ("2026-11-19", "2026-11-19"),
+    ("2026-11-19 10:00:00", "2026-11-19T10:00:00"),
+    ("2026-11-19T10:00Z", "2026-11-19T10:00:00Z"),
+    ("2026-11-19T10:00:00.123456+05:30", "2026-11-19T04:30:00.123456Z"),
+])
+def test_brief_observation_time_preserves_valid_date_precision(value, label):
+    from mcp_trendpulse.brief_review import _date_label
+
+    assert _date_label(value) == value
+    assert cli_module._brief_observation_time(value)[1] == label
+
+
+@pytest.mark.parametrize("alias_kind", ["same_path", "hardlink", "symlink"])
+def test_brief_compare_rejects_same_file_identity(tmp_path, alias_kind):
+    before = _saved_mock_brief(tmp_path)
+    original = before.read_bytes()
+    after = before if alias_kind == "same_path" else tmp_path / "alias.json"
+    if alias_kind != "same_path":
+        try:
+            if alias_kind == "hardlink":
+                after.hardlink_to(before)
+            else:
+                after.symlink_to(before)
+        except (OSError, NotImplementedError):
+            pytest.skip(f"filesystem does not support {alias_kind}")
+    destination = tmp_path / "report.json"
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [
+            "brief-compare", "--before", str(before), "--after", str(after),
+            "--format", "json", "--output-file", str(destination),
+        ])
+    assert result.exit_code == 1, result.output
+    assert "two distinct evidence files" in result.output
+    assert not destination.exists()
+    assert before.read_bytes() == after.read_bytes() == original
+
+
+def test_brief_compare_accepts_distinct_files_with_identical_content(tmp_path):
+    before = _saved_mock_brief(tmp_path)
+    after = tmp_path / "after.json"
+    after.write_bytes(before.read_bytes())
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [
+            "brief-compare", "--before", str(before), "--after", str(after), "--format", "json",
+        ])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["source_authenticated"] is False
+
+
+@pytest.mark.parametrize("command,position", [
+    ("brief-review", 0), ("brief-compare", 0), ("brief-compare", 1),
+    ("brief-audit", 0), ("brief-audit", 1),
+])
+@pytest.mark.parametrize("replace_after_stat", [False, True])
+def test_brief_cli_rejects_nonregular_evidence(tmp_path, monkeypatch, command, position, replace_after_stat):
+    first = _saved_mock_brief(tmp_path)
+    second = tmp_path / "second.json"
+    second.write_bytes(first.read_bytes())
+    target = (first, second)[position]
+    destination = tmp_path / "report.json"
+    original_stat = Path.stat
+    original_open = os.open
+    opened = []
+    read_fd, write_fd = os.pipe()
+    os.close(write_fd)
+
+    def evidence_stat(path, *args, **kwargs):
+        if path == target and not replace_after_stat:
+            return SimpleNamespace(st_mode=stat.S_IFIFO)
+        return original_stat(path, *args, **kwargs)
+
+    def open_evidence(path, flags, *args, **kwargs):
+        if os.fspath(path) == str(target):
+            assert replace_after_stat, "Nonregular evidence must not be opened"
+            if hasattr(os, "O_NONBLOCK"):
+                assert flags & os.O_NONBLOCK
+            fd = os.dup(read_fd)
+            opened.append(fd)
+            return fd
+        return original_open(path, flags, *args, **kwargs)
+
+    if command == "brief-review":
+        args = [command, "--evidence", str(first)]
+    elif command == "brief-compare":
+        args = [command, "--before", str(first), "--after", str(second)]
+    else:
+        args = [command, "--evidence", str(first), "--evidence", str(second)]
+    try:
+        monkeypatch.setattr(Path, "stat", evidence_stat)
+        monkeypatch.setattr(os, "open", open_evidence)
+        with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+            result = CliRunner().invoke(cli_module.cli, [*args, "--output-file", str(destination)])
+        assert result.exit_code == 1, result.output
+        assert "Evidence must be a regular file" in result.output
+        assert len(opened) == int(replace_after_stat)
+        for fd in opened:
+            with pytest.raises(OSError):
+                os.fstat(fd)
+        assert not destination.exists()
+    finally:
+        os.close(read_fd)
+
+
+@pytest.mark.parametrize("command", ["brief-compare", "brief-audit"])
+def test_brief_cli_rejects_alias_introduced_at_open(tmp_path, monkeypatch, command):
+    first = _saved_mock_brief(tmp_path)
+    second = tmp_path / "second.json"
+    second.write_bytes(first.read_bytes())
+    destination = tmp_path / "report.json"
+    original_open = os.open
+
+    def open_evidence(path, flags, *args, **kwargs):
+        if os.fspath(path) == str(second):
+            path = first
+        return original_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", open_evidence)
+    if command == "brief-compare":
+        args = [command, "--before", str(first), "--after", str(second)]
+        expected = "two distinct evidence files"
+    else:
+        args = [command, "--evidence", str(first), "--evidence", str(second)]
+        expected = "Duplicate evidence file"
+    result = CliRunner().invoke(cli_module.cli, [*args, "--output-file", str(destination)])
+    assert result.exit_code == 1, result.output
+    assert expected in result.output
+    assert not destination.exists()
 
 
 def test_brief_review_freshness_flags_stale_primary_evidence_offline(tmp_path):
@@ -2393,12 +2880,13 @@ def test_brief_compare_checklist_identifies_offsetting_keyword_changes_offline(t
     assert "normalized" in result.output
 
 
-def test_brief_compare_checklist_failed_market_is_unknown_and_private_error_hidden(tmp_path):
+@pytest.mark.parametrize("code", ["rate_limited", "provider_rate_limited", "not_attempted_due_to_rate_limit"])
+def test_brief_compare_checklist_failed_market_is_unknown_and_private_error_hidden(tmp_path, code):
     before = _saved_mock_brief(tmp_path)
     after_data = json.loads(before.read_text(encoding="utf-8"))
     after_data["markets"] = [m for m in after_data["markets"] if m["market"] == "US"]
     after_data["failed_markets"] = [{
-        "market": "GB", "component": None, "code": "rate_limited",
+        "market": "GB", "component": None, "code": code,
         "retryable": True, "message": "private provider failure detail",
     }]
     after_data["incomplete"] = True
@@ -2411,7 +2899,7 @@ def test_brief_compare_checklist_failed_market_is_unknown_and_private_error_hidd
         ])
     assert result.exit_code == 2, result.output
     assert "GB: After-file primary coverage unknown, not zero" in result.output
-    assert "rate_limited" in result.output
+    assert code in result.output
     assert "Do not bypass provider rate limits" in result.output
     assert "private provider failure detail" not in result.output
     assert "GB / ChatGPT: Primary evidence lost" not in result.output
@@ -2486,6 +2974,50 @@ def test_brief_review_missing_primary_observation_exits_with_review_required(tmp
     assert "US: 1/2" in result.output and "NEEDS HUMAN REVIEW" in result.output
 
 
+@pytest.mark.parametrize("output_format", ["json", "markdown", "csv", "checklist", "text"])
+def test_brief_review_rejects_unpaired_surrogates_without_creating_report(tmp_path, output_format):
+    evidence = _saved_mock_brief(tmp_path)
+    data = json.loads(evidence.read_text(encoding="utf-8"))
+    for market in data["markets"]:
+        market["keywords"][0]["keyword"] = "Malformed" + chr(0xD800)
+    data["markets"][0]["keywords"][0]["latest_index"] = None
+    data["markets"][0]["keywords"][0]["latest_observation"] = None
+    evidence.write_text(json.dumps(data), encoding="utf-8")
+    destination = tmp_path / "report.txt"
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("provider called")):
+        result = CliRunner().invoke(cli_module.cli, [
+            "brief-review", "--evidence", str(evidence), "--format", output_format,
+            "--output-file", str(destination),
+        ])
+    assert result.exit_code == 1
+    assert "Demand Brief review failed: Invalid Unicode surrogate" in result.output
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("control", ["\x00", "\x1b", "\t", "\r", "\n", "\x7f", "\x85", "\u2028", "\u2029"])
+@pytest.mark.parametrize("command", ["brief-review", "brief-compare", "brief-audit"])
+def test_brief_commands_reject_control_characters_in_keyword_labels(tmp_path, command, control):
+    evidence = _saved_mock_brief(tmp_path)
+    data = json.loads(evidence.read_text(encoding="utf-8"))
+    for market in data["markets"]:
+        market["keywords"][0]["keyword"] = f"AI{control}query"
+    evidence.write_text(json.dumps(data), encoding="utf-8")
+    other = tmp_path / "other.json"
+    other.write_bytes(evidence.read_bytes())
+    destination = tmp_path / "report.txt"
+    if command == "brief-review":
+        args = [command, "--evidence", str(evidence), "--format", "checklist"]
+    elif command == "brief-compare":
+        args = [command, "--before", str(evidence), "--after", str(other), "--format", "keyword-csv"]
+    else:
+        args = [command, "--evidence", str(evidence), "--format", "markdown"]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("provider called")):
+        result = CliRunner().invoke(cli_module.cli, [*args, "--output-file", str(destination)])
+    assert result.exit_code == 1, result.output
+    assert "Invalid keyword label" in result.output
+    assert not destination.exists()
+
+
 def test_brief_review_checklist_names_missing_primary_keywords_offline(tmp_path):
     target = _saved_mock_brief(tmp_path)
     saved = json.loads(target.read_text(encoding="utf-8"))
@@ -2505,12 +3037,13 @@ def test_brief_review_checklist_names_missing_primary_keywords_offline(tmp_path)
     assert "search volume" in result.output
 
 
-def test_brief_review_checklist_failed_market_and_rate_limit_are_not_zeros(tmp_path):
+@pytest.mark.parametrize("code", ["rate_limited", "provider_rate_limited", "not_attempted_due_to_rate_limit"])
+def test_brief_review_checklist_failed_market_and_rate_limit_are_not_zeros(tmp_path, code):
     target = _saved_mock_brief(tmp_path)
     saved = json.loads(target.read_text(encoding="utf-8"))
     saved["markets"] = [m for m in saved["markets"] if m["market"] == "US"]
     saved["failed_markets"] = [{
-        "market": "GB", "component": None, "code": "rate_limited",
+        "market": "GB", "component": None, "code": code,
         "retryable": True, "message": "private provider failure message",
     }]
     saved["incomplete"] = True
@@ -2520,10 +3053,42 @@ def test_brief_review_checklist_failed_market_and_rate_limit_are_not_zeros(tmp_p
     ])
     assert result.exit_code == 2, result.output
     assert "GB: no primary market evidence" in result.output
-    assert "rate_limited" in result.output
+    assert code in result.output
     assert "Do not bypass provider rate limits" in result.output
     assert "0/2" not in result.output
     assert "private provider failure message" not in result.output
+
+
+@pytest.mark.parametrize("code", ["provider_rate_limited", "rate_limited", "provider_timeout"])
+def test_brief_checklists_growth_failure_respects_rate_limit(tmp_path, code):
+    before = _saved_mock_brief(tmp_path)
+    after = tmp_path / "after.json"
+    saved = json.loads(before.read_text(encoding="utf-8"))
+    saved["incomplete"] = True
+    saved["failed_markets"] = [{
+        "market": "GB", "component": "growth", "code": code,
+        "retryable": True, "message": "private provider failure detail",
+    }]
+    for market in saved["markets"]:
+        if market["market"] == "GB":
+            for keyword in market["keywords"]:
+                keyword["growth_3m_pct"] = keyword["growth_1y_pct"] = None
+    after.write_text(json.dumps(saved), encoding="utf-8")
+    originals = before.read_bytes(), after.read_bytes()
+    commands = [
+        ["brief-review", "--evidence", str(after)],
+        ["brief-compare", "--before", str(before), "--after", str(after)],
+    ]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("provider called")):
+        for command in commands:
+            result = CliRunner().invoke(cli_module.cli, [*command, "--format", "checklist"])
+            assert result.exit_code == 2, result.output
+            assert f"GB: Growth unavailable ({code})" in result.output
+            assert ("Do not bypass provider rate limits" in result.output) == (code != "provider_timeout")
+            assert "private provider failure detail" not in result.output
+            assert "GB: no primary market evidence" not in result.output
+            assert "GB: After-file primary coverage unknown" not in result.output
+    assert (before.read_bytes(), after.read_bytes()) == originals
 
 
 def test_brief_review_checklist_freshness_and_escaped_keyword(tmp_path):
@@ -2573,6 +3138,32 @@ def test_brief_review_partial_growth_failure_does_not_hide_primary_evidence(tmp_
     assert "NEEDS HUMAN REVIEW" in result.output
 
 
+@pytest.mark.parametrize("command", ["brief-review", "brief-compare", "brief-audit"])
+def test_saved_brief_rejects_growth_failure_without_market_record(tmp_path, command):
+    good = _saved_mock_brief(tmp_path)
+    data = json.loads(good.read_text(encoding="utf-8"))
+    data["markets"] = [market for market in data["markets"] if market["market"] != "GB"]
+    data["incomplete"] = True
+    data["failed_markets"] = [{
+        "market": "GB", "component": "growth", "code": "timeout",
+        "retryable": True, "message": "secondary provider failure",
+    }]
+    malformed = tmp_path / "orphan-growth.json"
+    malformed.write_text(json.dumps(data), encoding="utf-8")
+    destination = tmp_path / "report.json"
+    if command == "brief-review":
+        args = [command, "--evidence", str(malformed)]
+    elif command == "brief-compare":
+        args = [command, "--before", str(good), "--after", str(malformed)]
+    else:
+        args = [command, "--evidence", str(good), "--evidence", str(malformed)]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [*args, "--format", "json", "--output-file", str(destination)])
+    assert result.exit_code == 1, result.output
+    assert "growth failure requires a market record" in result.output.lower()
+    assert not destination.exists()
+
+
 @pytest.mark.parametrize("corruption", ["version", "missing", "boolean", "nan", "duplicate"])
 def test_brief_review_rejects_malformed_saved_evidence_without_provider_calls(tmp_path, corruption):
     target = _saved_mock_brief(tmp_path)
@@ -2604,6 +3195,51 @@ def test_brief_review_rejects_oversized_file_without_loading_entire_input(tmp_pa
     result = CliRunner().invoke(cli_module.cli, ["brief-review", "--evidence", str(target)])
     assert result.exit_code != 0
     assert "exceeds 1 MiB" in result.output
+
+
+@pytest.mark.parametrize("command", ["brief-review", "brief-compare", "brief-audit"])
+def test_saved_brief_rejects_excessive_json_nesting_without_partial_output(tmp_path, command):
+    malformed = tmp_path / "nested.json"
+    malformed.write_text("[" * 10000 + "0" + "]" * 10000, encoding="utf-8")
+    destination = tmp_path / "report.json"
+    if command == "brief-review":
+        args = [command, "--evidence", str(malformed)]
+    else:
+        good = _saved_mock_brief(tmp_path)
+        if command == "brief-compare":
+            args = [command, "--before", str(good), "--after", str(malformed)]
+        else:
+            args = [command, "--evidence", str(good), "--evidence", str(malformed)]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [*args, "--format", "json", "--output-file", str(destination)])
+    assert result.exit_code == 1
+    assert "nesting" in result.output.lower()
+    assert "failed" in result.output.lower()
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("command", ["brief-review", "brief-compare", "brief-audit"])
+@pytest.mark.parametrize("field", ["latest_index", "growth_3m_pct", "growth_1y_pct"])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_saved_brief_rejects_numeric_overflow_without_partial_output(tmp_path, command, field, sign):
+    good = _saved_mock_brief(tmp_path)
+    data = json.loads(good.read_text(encoding="utf-8"))
+    data["markets"][0]["keywords"][0][field] = sign * 10**400
+    malformed = tmp_path / "overflow.json"
+    malformed.write_text(json.dumps(data), encoding="utf-8")
+    destination = tmp_path / "report.json"
+    if command == "brief-review":
+        args = [command, "--evidence", str(malformed)]
+    elif command == "brief-compare":
+        args = [command, "--before", str(good), "--after", str(malformed)]
+    else:
+        args = [command, "--evidence", str(good), "--evidence", str(malformed)]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [*args, "--format", "json", "--output-file", str(destination)])
+    assert result.exit_code == 1
+    assert "failed" in result.output.lower()
+    assert "non-finite or nonnumeric evidence value" in result.output.lower()
+    assert not destination.exists()
 
 
 def test_brief_review_json_reports_structured_complete_coverage_offline(tmp_path):
@@ -2998,6 +3634,63 @@ def test_brief_compare_rejects_incompatible_snapshot_scopes(tmp_path, mismatch):
     assert "not comparable" in result.output.lower()
 
 
+@pytest.mark.parametrize("mismatch", [False, True])
+def test_brief_compare_checks_keyword_scope_across_disjoint_partial_markets(tmp_path, mismatch):
+    before = _saved_mock_brief(tmp_path)
+    after = tmp_path / "after.json"
+    original = json.loads(before.read_text(encoding="utf-8"))
+    for path, observed_market, failed_market in [(before, "US", "GB"), (after, "GB", "US")]:
+        evidence = json.loads(json.dumps(original))
+        evidence["markets"] = [market for market in evidence["markets"] if market["market"] == observed_market]
+        evidence["failed_markets"] = [{
+            "market": failed_market, "code": "provider_timeout", "retryable": True, "message": "timeout",
+        }]
+        evidence["incomplete"] = True
+        if path == after:
+            evidence["markets"][0]["keywords"][0]["keyword"] = "Different phrase" if mismatch else " CHATGPT "
+            evidence["markets"][0]["keywords"].reverse()
+        path.write_text(json.dumps(evidence), encoding="utf-8")
+    originals = before.read_bytes(), after.read_bytes()
+    destination = tmp_path / "report.json"
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [
+            "brief-compare", "--before", str(before), "--after", str(after),
+            "--format", "json", "--output-file", str(destination),
+        ])
+    if mismatch:
+        assert result.exit_code == 1, result.output
+        assert "keyword scope differs" in result.output.lower()
+        assert not destination.exists()
+    else:
+        assert result.exit_code == 2, result.output
+        report = json.loads(destination.read_text(encoding="utf-8"))
+        assert {market["market"] for market in report["markets"]} == {"US", "GB"}
+        assert all(market["primary_coverage_change"] is None for market in report["markets"])
+        assert report["needs_human_review"] is True
+    assert (before.read_bytes(), after.read_bytes()) == originals
+
+
+def test_brief_compare_preserves_unknown_keyword_scope_for_failure_only_snapshot(tmp_path):
+    after = _saved_mock_brief(tmp_path)
+    before = tmp_path / "before.json"
+    evidence = json.loads(after.read_text(encoding="utf-8"))
+    evidence["failed_markets"] = [
+        {"market": market["market"], "code": "provider_timeout", "retryable": True, "message": "timeout"}
+        for market in evidence["markets"]
+    ]
+    evidence["markets"] = []
+    evidence["incomplete"] = True
+    before.write_text(json.dumps(evidence), encoding="utf-8")
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("offline only")):
+        result = CliRunner().invoke(cli_module.cli, [
+            "brief-compare", "--before", str(before), "--after", str(after), "--format", "json",
+        ])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    assert all(market["primary_coverage_change"] is None for market in report["markets"])
+    assert any("failure-only snapshot cannot establish keyword scope" in caveat for caveat in report["caveats"])
+
+
 def test_brief_compare_rejects_oversized_snapshot_and_invalid_duplicate_json(tmp_path):
     from mcp_trendpulse.brief_review import MAX_EVIDENCE_BYTES
 
@@ -3343,3 +4036,43 @@ def test_brief_audit_writes_utf8_new_file_and_refuses_overwrite(tmp_path):
     again = CliRunner().invoke(cli_module.cli, args)
     assert again.exit_code == 1
     assert len(json.loads(output.read_text(encoding="utf-8"))["files"]) == 2
+
+
+def test_brief_audit_rejects_hardlinked_duplicate(tmp_path):
+    good = _saved_mock_brief(tmp_path)
+    alias = tmp_path / "hardlink.json"
+    try:
+        alias.hardlink_to(good)
+    except (OSError, NotImplementedError):
+        pytest.skip("filesystem does not support hard links")
+    output = tmp_path / "audit.json"
+    result = CliRunner().invoke(cli_module.cli, [
+        "brief-audit", "--evidence", str(good), "--evidence", str(alias),
+        "--format", "json", "--output-file", str(output),
+    ])
+    assert result.exit_code == 1, result.output
+    assert "Duplicate evidence file" in result.output
+    assert not output.exists()
+
+
+def test_brief_audit_accepts_distinct_case_sensitive_paths(tmp_path):
+    good = _saved_mock_brief(tmp_path)
+    first = tmp_path / "Capture.json"
+    second = tmp_path / "capture.json"
+    first.write_bytes(good.read_bytes())
+    if second.exists():
+        pytest.skip("filesystem is case-insensitive")
+    second.write_bytes(good.read_bytes())
+    result = CliRunner().invoke(cli_module.cli, [
+        "brief-audit", "--evidence", str(first), "--evidence", str(second), "--format", "json",
+    ])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["summary"]["files"] == 2
+
+
+def test_brief_audit_rejects_nonregular_evidence_before_open(tmp_path):
+    from mcp_trendpulse.brief_audit import audit_saved_briefs
+
+    with patch.object(Path, "open", side_effect=AssertionError("nonregular evidence opened")):
+        with pytest.raises(ValueError, match="Evidence must be a regular file"):
+            audit_saved_briefs([tmp_path])

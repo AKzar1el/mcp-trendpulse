@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -183,20 +183,26 @@ def test_strict_lookback_limits_in_source_planner(bad):
 
 
 def test_hunt_lookback_uses_only_free_recent_source_filters():
-    cutoff = (date.today() - timedelta(days=29)).isoformat()
+    utc_before = datetime.now(timezone.utc).date()
+    local_before = date.today()
     oa = plan_source("openalex", keyword="battery", env={}, lookback_days=29)
+    gh = plan_source("github_issues", keyword="battery", env={}, lookback_days=29)
+    complaint = plan_source("cfpb", keyword="credit card", env={}, lookback_days=29)
+    utc_after = datetime.now(timezone.utc).date()
+    local_after = date.today()
+    # OpenAlex/GitHub use UTC; CFPB uses the local calendar date.
+    utc_cutoffs = {(day - timedelta(days=29)).isoformat() for day in {utc_before, utc_after}}
+    local_cutoffs = {(day - timedelta(days=29)).isoformat() for day in {local_before, local_after}}
     q = parse_qs(urlsplit(oa.url).query)
-    assert q["filter"] == [f"from_publication_date:{cutoff}"]
+    assert q["filter"] in [[f"from_publication_date:{cutoff}"] for cutoff in utc_cutoffs]
     assert q["sort"] == ["publication_date:desc"]
     assert "from_updated_date" not in oa.url
     assert "from_created_date" not in oa.url
     assert "api_key=" not in oa.url
-    gh = plan_source("github_issues", keyword="battery", env={}, lookback_days=29)
     query = parse_qs(urlsplit(gh.url).query)
-    assert f"created:>={cutoff}" in query["q"][0]
+    assert any(f"created:>={cutoff}" in query["q"][0] for cutoff in utc_cutoffs)
     assert query["sort"] == ["created"]
-    complaint = plan_source("cfpb", keyword="credit card", env={}, lookback_days=29)
-    assert parse_qs(urlsplit(complaint.url).query)["date_received_min"] == [cutoff]
+    assert parse_qs(urlsplit(complaint.url).query)["date_received_min"] in [[cutoff] for cutoff in local_cutoffs]
 
 
 def test_default_plan_only_hunter_makes_no_network_or_secret_access(monkeypatch):

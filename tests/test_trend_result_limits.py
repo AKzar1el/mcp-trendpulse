@@ -219,6 +219,40 @@ async def test_trending_feeds_ignore_unsafe_provider_news_urls(monkeypatch, fetc
     assert [item["url"] for item in result[0]["news"]] == ["https://example.com/story"]
 
 
+@pytest.mark.parametrize("fetch", [news.get_ranked_trends, news.get_top_trends])
+@pytest.mark.parametrize("malformed", [
+    "https://example.com:/story",
+    "https://example.com:abc/story",
+    "https://example.com:65536/story",
+    "https://example.com:0/story",
+    "https://[2001:db8::1]junk:443/story",
+    "https://example.com/story\u007f",
+    "https://example.com/story\u0080",
+    "https://example.com/story\ud800",
+    "\nhttps://example.com/story",
+])
+async def test_trending_feeds_reject_malformed_links_and_keep_valid_context(monkeypatch, fetch, malformed):
+    valid_url = "https://example.com:8443/story?topic=AI#section"
+    bad = SimpleNamespace(title="Malformed", url=malformed)
+    good = SimpleNamespace(title="Valid", url=valid_url, picture=malformed)
+    trend = SimpleNamespace(
+        keyword="topic", volume=100, volume_growth_pct=5,
+        started_timestamp=[], started=None, link=malformed, picture=malformed,
+        news=[bad, good],
+    )
+    monkeypatch.setattr(news, "_call_trends_async", AsyncMock(return_value=[trend]))
+
+    result = await fetch(limit=1)
+
+    assert len(result) == 1
+    assert [item["url"] for item in result[0]["news"]] == [valid_url]
+    assert result[0]["news"][0]["picture"] is None
+    if fetch is news.get_top_trends:
+        assert result[0]["link"] is None
+        assert result[0]["picture"] is None
+    assert trend.link == trend.picture == good.picture == bad.url == malformed
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fetch", [news.get_ranked_trends, news.get_top_trends])
 @pytest.mark.parametrize(
@@ -472,3 +506,45 @@ async def test_community_trend_mcp_schemas_expose_shared_limit():
         limits = tools[name].inputSchema["properties"]["limit"]
         assert limits["minimum"] == 1
         assert limits["maximum"] == GOOGLE_TRENDS_MAX_RESULTS
+
+
+@pytest.mark.parametrize("tool,arguments", [
+    ("get_ranked_trends", {"limit": 1}),
+    ("get_top_trends", {"limit": 1}),
+    ("get_trending_terms", {"full_data": True}),
+])
+async def test_mcp_trend_news_omits_malformed_optional_metadata(monkeypatch, tool, arguments):
+    malformed = SimpleNamespace(
+        title="Useful headline", url="https://example.com/first",
+        source=42, snippet={"unexpected": "object"}, time=[123], picture=None,
+    )
+    boolean_time = SimpleNamespace(
+        title="Second headline", url="https://example.com/second",
+        source="News &amp; Media", snippet="A &amp; B", time=True, picture=None,
+    )
+    valid = SimpleNamespace(
+        title="Third headline", url="https://example.com/third",
+        source="Publisher", snippet="Summary", time=1783389100, picture=None,
+    )
+    trend = SimpleNamespace(
+        keyword="useful trend", volume="500+", volume_growth_pct=25,
+        started_timestamp=[1783389000], started=1783389000,
+        link=None, picture=None, trend_keywords=[], news=[malformed, boolean_time, valid],
+    )
+    monkeypatch.setattr(news, "_call_trends_async", AsyncMock(return_value=[trend]))
+
+    async with Client(server.mcp) as client:
+        response = await client.call_tool(tool, arguments)
+
+    articles = response.structured_content["result"][0]["news"]
+    assert articles == [
+        {"title": "Useful headline", "url": "https://example.com/first"},
+        {"title": "Second headline", "url": "https://example.com/second",
+         "source": "News & Media", "snippet": "A & B"},
+        {"title": "Third headline", "url": "https://example.com/third",
+         "source": "Publisher", "snippet": "Summary", "time": 1783389100},
+    ]
+    assert malformed.source == 42
+    assert malformed.time == [123]
+    assert boolean_time.time is True
+    assert boolean_time.source == "News &amp; Media"

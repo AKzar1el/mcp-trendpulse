@@ -159,25 +159,27 @@ def _validate_trend_evidence(value: Any) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         raise ValueError("Keyword evidence must be an object")
     try:
-        size = len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode())
+        payload = json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
+    except RecursionError as exc:
+        raise ValueError("Evidence exceeds supported JSON nesting depth") from exc
     except (ValueError, TypeError) as exc:
         raise ValueError("Keyword evidence must be finite JSON") from exc
-    if size > MAX_EVIDENCE_BYTES:
+    if len(payload) > MAX_EVIDENCE_BYTES:
         raise ValueError("Keyword evidence exceeds 64 KiB")
     if set(value) - {"keyword", "market", "points", "source_note"}:
         raise ValueError("Unknown keyword evidence fields")
-    keyword = _keyword(value.get("keyword"))
+    # Source-derived hypotheses may be normalized, but supplied evidence must
+    # retain its original term so normalization cannot create a false match.
+    keyword = value.get("keyword")
     market = value.get("market")
-    if (not keyword or not isinstance(market, str)
+    if (not isinstance(keyword, str) or not keyword.strip() or len(keyword) > 200
+            or not isinstance(market, str)
             or re.fullmatch(r"[A-Z]{2}", market) is None):
         raise ValueError("Keyword evidence requires exact term and ISO market")
-    # Reuse the existing no-network validated local watch evidence parser.
+    # Validate the entire envelope, including optional metadata, so direct
+    # callers cannot bypass the strict JSON checks used by the CLI.
     from mcp_trendpulse.trend_watch import parse_evidence
-    validated = parse_evidence(
-        json.dumps({"keyword": value["keyword"], "market": market,
-                    "points": value.get("points")}, ensure_ascii=False).encode(),
-        keyword=value["keyword"], market=market,
-    )
+    validated = parse_evidence(payload, keyword=keyword, market=market)
     return {"keyword": keyword, "market": market, "validated_points": validated}
 
 

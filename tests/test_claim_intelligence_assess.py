@@ -219,4 +219,3 @@ def test_joint_support_bundle_requires_every_source_to_be_within_age_policy():
     policy = AssessmentPolicy(claim_id=c.claim_id, temporal_relevance="current", max_evidence_age_days=30)
     assert assess(merged, c, policies=[policy])["status"] == "unverified"
     assert assess(g, c, policies=[policy])["status"] == "supported"
-

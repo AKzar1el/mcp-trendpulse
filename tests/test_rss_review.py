@@ -61,6 +61,7 @@ def test_rss_review_json_flags_duplicates_and_unknown_metadata_offline(tmp_path)
     {"headlines": [_headline(url="https://example.invalid/rss/articles/z")]},
     {"headlines": [_headline(url="http://news.google.com/rss/articles/x")]},
     {"headlines": [_headline(url="https://news.google.com:abc/rss/articles/x")]},
+    {"headlines": [_headline(url="https://news.google.com:/rss/articles/x")]},
     {"headlines": [_headline(url="https://news.google.com:99999/rss/articles/x")]},
     {"headlines": [_headline(url="https://news.google.com:8080/rss/articles/x")]},
     {"headlines": [_headline(url="https://news.google.com/rss/articles/")]},
@@ -79,6 +80,54 @@ def test_rss_review_rejects_malformed_source_without_report(tmp_path, change):
     assert '"summary"' not in result.output
 
 
+@pytest.mark.parametrize("value", [
+    "2026-11-19X10:00:00+00:00",
+    "2026-11-19T10:00:00+00:99",
+    "2026-11-19T10:00:00-01:60",
+    "2026-11-19T10:00:00+24:00",
+    "2026-02-30T10:00:00Z",
+])
+def test_rss_review_rejects_malformed_publication_dates(tmp_path, value):
+    destination = tmp_path / "report.json"
+    result = _run(tmp_path, _capture([_headline(publish_date=value)]),
+                  "--format", "json", "--output-file", str(destination))
+    assert result.exit_code == 1, result.output
+    assert "Invalid saved RSS headline publish_date" in result.output
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("value", [
+    "2026-11-19",
+    "2026-11-19 10:00:00",
+    "2026-11-19T10:00Z",
+    "2026-11-19T10:00:00.123456+05:30",
+    "2026-11-19T10:00:00-03:30",
+])
+def test_rss_review_preserves_valid_publication_dates(tmp_path, value):
+    result = _run(tmp_path, _capture([_headline(publish_date=value)]), "--format", "json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["headlines"][0]["publish_date"] == value
+
+
+@pytest.mark.parametrize("command", ["rss-review", "rss-compare"])
+def test_saved_rss_rejects_excessive_json_nesting_without_partial_output(tmp_path, command):
+    malformed = tmp_path / "nested.json"
+    malformed.write_text("[" * 10000 + "0" + "]" * 10000, encoding="utf-8")
+    destination = tmp_path / "report.json"
+    if command == "rss-review":
+        args = [command, "--evidence", str(malformed)]
+    else:
+        valid = tmp_path / "valid.json"
+        valid.write_text(json.dumps(_capture([_headline()])), encoding="utf-8")
+        args = [command, "--older", str(valid), "--newer", str(malformed)]
+    with patch("mcp_trendpulse.cli.get_provider_set", side_effect=AssertionError("No provider I/O")):
+        result = CliRunner().invoke(cli, [*args, "--format", "json", "--output-file", str(destination)])
+    assert result.exit_code == 1
+    assert "nesting" in result.output.lower()
+    assert "failed" in result.output.lower()
+    assert not destination.exists()
+
+
 @pytest.mark.parametrize("field", ["title", "publisher"])
 @pytest.mark.parametrize("codepoint", [0xD800, 0xDFFF])
 @pytest.mark.parametrize("output_format", ["json", "markdown", "csv"])
@@ -89,7 +138,7 @@ def test_rss_review_rejects_unpaired_unicode_surrogates_before_export(
     capture = _capture([_headline(**{field: chr(codepoint)})])
     result = _run(tmp_path, capture, "--format", output_format)
     assert result.exit_code == 1
-    assert "RSS headline review failed: Invalid saved RSS headline" in result.output
+    assert "RSS headline review failed: Invalid Unicode surrogate in evidence JSON" in result.output
 
 
 @pytest.mark.parametrize("field", ["title", "publisher"])
@@ -99,6 +148,16 @@ def test_rss_review_rejects_unicode_line_separators_in_labels(
     tmp_path, field, codepoint, output_format
 ):
     # These JSON-valid characters are line breaks in rendered reports.
+    capture = _capture([_headline(**{field: "First" + chr(codepoint) + "Second"})])
+    result = _run(tmp_path, capture, "--format", output_format)
+    assert result.exit_code == 1
+    assert "RSS headline review failed: Invalid saved RSS headline" in result.output
+
+
+@pytest.mark.parametrize("field", ["title", "publisher"])
+@pytest.mark.parametrize("codepoint", [0x80, 0x9B, 0x9D, 0x9F])
+@pytest.mark.parametrize("output_format", ["json", "markdown", "csv"])
+def test_rss_review_rejects_c1_controls_in_labels(tmp_path, field, codepoint, output_format):
     capture = _capture([_headline(**{field: "First" + chr(codepoint) + "Second"})])
     result = _run(tmp_path, capture, "--format", output_format)
     assert result.exit_code == 1
