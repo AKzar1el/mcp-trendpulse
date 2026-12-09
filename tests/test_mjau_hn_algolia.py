@@ -393,6 +393,32 @@ def test_empty_page_is_unknown_coverage_not_zero_demand(tmp_path):
     assert out["search_volume_verified"] is False
 
 
+def test_empty_page_with_additional_pages_is_not_no_data(tmp_path):
+    client = Fetcher(data={**payload(), "nbPages": 2})
+    out = run(tmp_path, client)
+    assert out["status"] == "invalid_source_shape"
+    assert out["signals"] == []
+    client.data = payload()
+    refreshed = run(tmp_path, client)
+    assert refreshed["status"] == "no_data" and not refreshed["cache_hit"]
+    assert len(client.calls) == 2
+
+
+def test_cached_empty_page_with_additional_pages_is_refetched(tmp_path):
+    client = Fetcher(data=payload())
+    assert run(tmp_path, client)["status"] == "no_data"
+    window = hn._observed_scope(tag="story", days=14, limit=10, observed_at=NOW)
+    key = hn._key(QUERY, "story", 10, window)
+    db = BudgetCache(tmp_path)
+    db.save(key, {**db.cached(key), "source_other_pages_present": True}, hn.CACHE_TTL_SECONDS)
+
+    refreshed = run(tmp_path, client)
+    assert refreshed["status"] == "no_data" and not refreshed["cache_hit"]
+    assert refreshed["source_other_pages_present"] is False
+    assert len(client.calls) == 2
+    assert run(tmp_path, client)["cache_hit"] is True
+
+
 @pytest.mark.parametrize(("code", "expected"), [
     (401, "provider_unavailable"), (403, "provider_unavailable"),
     (429, "provider_rate_limited"), (503, "provider_rate_limited"),

@@ -200,7 +200,8 @@ def _parse(
             or payload["page"] != 0
             or not 1 <= payload["hitsPerPage"] <= MAX_RESULTS
             or len(hits) > limit or len(hits) > payload["hitsPerPage"]
-            or total < len(hits)):
+            or total < len(hits)
+            or (total == 0 and pages > 1)):
         return {"status": "invalid_source_shape"}
     unique = {}
     conflicts = set()
@@ -322,7 +323,7 @@ def _validate_cache(
             or pages != total - received
             or body["status"] == "observed" and (not rows or rejected or pages or other)
             or body["status"] == "observed_partial" and (not rows or not (rejected or pages or other))
-            or body["status"] == "no_data" and (rows or received or total)):
+            or body["status"] == "no_data" and (rows or received or total or other)):
         return None
     # Reconstruct only allowlisted types, preventing arbitrary SQLite JSON
     # content or unexpected hidden data from being emitted.
