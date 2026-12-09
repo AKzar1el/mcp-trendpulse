@@ -216,6 +216,25 @@ def test_bad_keyword_series_invalid_finite_and_oversize_rejected():
         })
 
 
+@pytest.mark.parametrize("depth", [65, 2000])
+def test_direct_keyword_evidence_rejects_excessive_nesting_before_planning(monkeypatch, depth):
+    note = []
+    for _ in range(depth):
+        note = [note]
+
+    def unexpected_provider(*args, **kwargs):
+        pytest.fail("Invalid evidence must not reach provider planning or collection")
+
+    monkeypatch.setattr(discovery, "plan_source", unexpected_provider)
+    monkeypatch.setattr(discovery, "collect", unexpected_provider)
+    evidence = {"keyword": "credit reporting", "market": "US", "points": [], "source_note": note}
+    with pytest.raises(ValueError, match="nesting depth"):
+        discovery.discover_current(execute=True, workflow_briefs=True, idea_map=True,
+                                   keyword_evidence=evidence)
+    with pytest.raises(ValueError, match="nesting depth"):
+        ideas.build_idea_map(source(), keyword_evidence=evidence)
+
+
 def test_opt_in_plan_and_no_network_default(monkeypatch):
     monkeypatch.setattr(discovery, "collect", lambda *_a, **_kw: (
         (_ for _ in ()).throw(AssertionError("plan must remain offline"))
