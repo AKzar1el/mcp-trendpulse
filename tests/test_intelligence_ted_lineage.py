@@ -156,6 +156,44 @@ def test_no_ted_related_notice_rows_remain_inconclusive(monkeypatch):
     )
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("conflicting", [
+    ("2026-11-09", "cn-standard"),
+    ("2026-11-11", "can-standard"),
+])
+def test_conflicting_ted_notice_duplicates_cannot_establish_lineage(monkeypatch, reverse, conflicting):
+    original = notice("781080-2026", "2026-11-10")
+    candidate = notice("785157-2026", "2026-11-11")
+    disputed = notice("785157-2026", conflicting[0], kind=conflicting[1])
+    rows = [original, candidate, candidate, disputed, original]
+    if reverse:
+        rows.reverse()
+    monkeypatch.setattr(lineage, "collect", lambda *a, **kw: observed(rows))
+    briefs = {"briefs": [brief()]}
+    result = lineage.inspect_related_ted_notices(briefs, as_of=ASOF, env={})
+    item = result["related_notice_results"][0]
+    assert item["related_notice_count_in_bounded_sample"] == 1
+    assert item["conflicting_publication_numbers_in_sample"] == 1
+    assert item["newest_related_notice"]["publication_number"] == "781080-2026"
+    assert item["newer_same_procedure_publication_present"] is False
+    assert "785157-2026" not in repr(item)
+    assert "conflicting publication IDs excluded: 1" in "\n".join(
+        lineage.format_related_ted_notices(result)
+    )
+
+
+def test_equivalent_ted_notice_duplicates_are_deduplicated(monkeypatch):
+    monkeypatch.setattr(lineage, "collect", lambda *a, **kw: observed([
+        notice("785157-2026", "2026-11-11"),
+        notice("785157-2026", "2026-11-11T12:00:00Z"),
+    ]))
+    result = lineage.inspect_related_ted_notices({"briefs": [brief()]}, as_of=ASOF, env={})
+    item = result["related_notice_results"][0]
+    assert item["related_notice_count_in_bounded_sample"] == 1
+    assert item["conflicting_publication_numbers_in_sample"] == 0
+    assert item["newer_same_procedure_publication_present"] is True
+
+
 def test_ambiguous_uuid_rejects_queries_and_does_not_infer_title_matches(monkeypatch):
     monkeypatch.setattr(lineage, "collect", lambda *_a, **_kw: (
         (_ for _ in ()).throw(AssertionError("Not queryable"))

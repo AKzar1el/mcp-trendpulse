@@ -147,6 +147,7 @@ def inspect_related_ted_notices(
             "provider_sample_rows": 0,
             "rows_excluded_for_unmatched_procedure_identifier": 0,
             "rows_excluded_for_invalid_or_future_publication": 0,
+            "conflicting_publication_numbers_in_sample": 0,
             "newer_same_procedure_publication_present": False,
             "newest_related_notice": None,
             "related_notice_references": [],
@@ -178,6 +179,7 @@ def inspect_related_ted_notices(
             result["related_notice_results"].append(row)
             continue
         unique = {}
+        conflicts = set()
         wrong_procedure = 0
         invalid_publication = 0
         for item in sample:
@@ -192,7 +194,9 @@ def inspect_related_ted_notices(
             if not isinstance(notice, str) or TED_ID.fullmatch(notice) is None or not published:
                 invalid_publication += 1
                 continue
-            unique[notice] = {
+            if notice in conflicts:
+                continue
+            candidate = {
                 "publication_number": notice,
                 "published": published,
                 "notice_type": _notice_type(item.get("notice-type")),
@@ -200,6 +204,13 @@ def inspect_related_ted_notices(
                 "source_published_procedure_join": True,
                 "supersession_and_amendment_type_not_verified": True,
             }
+            # A publication number identifies one notice. Never let provider row
+            # order or a third duplicate settle contradictory source evidence.
+            if notice in unique and unique[notice] != candidate:
+                del unique[notice]
+                conflicts.add(notice)
+            else:
+                unique[notice] = candidate
         notices = sorted(
             unique.values(), key=lambda item: (item["published"], item["publication_number"]),
             reverse=True,
@@ -220,6 +231,7 @@ def inspect_related_ted_notices(
             "provider_sample_rows": len(sample),
             "rows_excluded_for_unmatched_procedure_identifier": wrong_procedure,
             "rows_excluded_for_invalid_or_future_publication": invalid_publication,
+            "conflicting_publication_numbers_in_sample": len(conflicts),
             "result_sample_hit_cap": len(sample) >= MAX_RESULTS_PER_PROCEDURE,
             "newer_same_procedure_publication_present": newer,
             "newest_related_notice": notices[0] if notices else None,
@@ -268,6 +280,11 @@ def format_related_ted_notices(report: dict[str, Any]) -> list[str]:
                 f"invalid/future publications: "
                 f"{item['rows_excluded_for_invalid_or_future_publication']}."
             )
+            if item.get("conflicting_publication_numbers_in_sample", 0):
+                lines.append(
+                    "    Conflicting publication evidence ignored; "
+                    f"conflicting publication IDs excluded: {item['conflicting_publication_numbers_in_sample']}."
+                )
             if not item["related_notice_count_in_bounded_sample"]:
                 lines.append(
                     "    No valid same-procedure notices in the bounded response;"
