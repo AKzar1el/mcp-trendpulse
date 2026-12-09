@@ -95,6 +95,10 @@ scripts/intelligence_live_smoke.py. On changes to this feature,
 GitHub Actions invokes bounded, read-only public source requests without
 secrets and uploads a JSON diagnostic report. One failure fails the smoke
 check; "200 OK but empty" is not treated as verified market demand.
+Verified CORDIS authentication redirects are reported as
+`access_gate: authentication_required` without disclosing the redirect target.
+They remain unavailable and fail the required check. Exception diagnostics
+retain the error class rather than copying raw exception messages.
 Credential-only sources are covered by offline contract tests until real
 free keys are provided. Check the *latest* PR run, not an older passing run.
 
