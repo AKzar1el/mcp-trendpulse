@@ -113,9 +113,9 @@ def _params(query: str, tag: str, limit: int, window: dict[str, Any]) -> dict[st
 
 
 def _key(query: str, tag: str, limit: int, window: dict[str, Any]) -> str:
-    # Earlier cached samples may have silently retained conflicting duplicates.
+    # Earlier samples may have retained ambiguous story/comment identities.
     payload = json.dumps(
-        ["mjau_m07_v2", query.casefold(), tag, limit, window],
+        ["mjau_m07_v3", query.casefold(), tag, limit, window],
         ensure_ascii=False, separators=(",", ":"), sort_keys=True,
     )
     return "mjau_hn:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -135,15 +135,15 @@ def _record(hit: Any, *, tag: str, window: dict[str, Any]) -> dict[str, Any] | N
             or tag not in flags):
         return None
     if tag == "comment":
-        if "comment" not in flags:
+        if "story" in flags:
             return None
         story_id = _id(hit.get("story_id"))
-        if story_id is None:
+        if story_id is None or story_id == raw_id:
             return None
         title = _title(hit.get("story_title"))
         kind = "comment"
     else:
-        if "story" not in flags:
+        if "story" not in flags or "comment" in flags:
             return None
         story_id = raw_id
         title = _title(hit.get("title"))
@@ -283,6 +283,8 @@ def _validate_cache(
             return None
         title = x.get("title")
         if title is not None and _title(title) is None:
+            return None
+        if tag == "comment" and sid == rid:
             return None
         if tag != "comment" and (title is None or sid != rid):
             return None
