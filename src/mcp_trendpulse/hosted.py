@@ -1058,6 +1058,7 @@ def source_evidence_research_report(
     """Prompt-accessible deterministic report, no network or filesystem."""
     import json
 
+    from mcp_trendpulse.evidence_json import load_evidence_json
     from mcp_trendpulse.intelligence_research import (
         MAX_INPUT_BYTES,
         format_public_research,
@@ -1066,12 +1067,18 @@ def source_evidence_research_report(
 
     if (
         not isinstance(signals_json, str)
-        or len(signals_json.encode("utf-8")) > MAX_INPUT_BYTES
+        or len(signals_json) > MAX_INPUT_BYTES
         or output_format not in ("text", "json")
     ):
         raise ValueError("Offline evidence prompt input is invalid or oversized")
     try:
-        report = synthesize_public_research(json.loads(signals_json))
+        raw = signals_json.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("Invalid or unsafe offline source evidence") from None
+    if len(raw) > MAX_INPUT_BYTES:
+        raise ValueError("Offline evidence prompt input is invalid or oversized")
+    try:
+        report = synthesize_public_research(load_evidence_json(raw))
     except (TypeError, ValueError, OverflowError):
         raise ValueError("Invalid or unsafe offline source evidence") from None
     if output_format == "json":

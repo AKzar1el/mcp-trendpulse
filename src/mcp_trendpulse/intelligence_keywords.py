@@ -44,7 +44,7 @@ def normalize_keyword(text: str) -> str:
         if ch == "-" and i and i < len(text) - 1:
             # Hyphens between words are lexical separators; code markers stay.
             out.append(" ")
-        elif cat.startswith("Z") or ch in "\t\r\n\u200b":
+        elif ch.isspace() or ch == "\u200b":
             out.append(" ")
         elif cat.startswith("P") and ch not in {"#", "+"}:
             out.append(" ")
@@ -78,6 +78,10 @@ def _safe_near_duplicate(left: str, right: str, threshold: float) -> float | Non
         return None
     lt, rt = left.split(), right.split()
     if len(lt) != len(rt) or len(lt) < 2:
+        return None
+    # Versions, model numbers, years and other numeric identifiers are not typos.
+    # Keep their tokens and positions intact, including non-ASCII numerals.
+    if any(a != b and any(ch.isnumeric() for ch in a + b) for a, b in zip(lt, rt)):
         return None
     # Require an unchanged anchor token to avoid pairing unrelated lookalikes.
     shared = set(lt) & set(rt)

@@ -8,8 +8,20 @@ import math
 import re
 from datetime import date, datetime
 
+from mcp_trendpulse.evidence_json import load_evidence_json
+from mcp_trendpulse.errors import ProviderErrorCode
+
 MAX_EVIDENCE_BYTES = 1024 * 1024
 _MARKET = re.compile(r"[A-Z]{2}(?:-[A-Z0-9]{1,6}){0,2}\Z")
+_RATE_LIMIT_CODES = frozenset({
+    ProviderErrorCode.RATE_LIMITED.value, "rate_limited", "not_attempted_due_to_rate_limit",
+})
+_RATE_LIMIT_ADVICE = "Do not bypass provider rate limits; only retry under approved quotas."
+_OBSERVATION_DATE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    r"(?:[T ](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,9})?)?"
+    r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?)?"
+)
 
 
 def _markdown_safe(value):
@@ -18,35 +30,34 @@ def _markdown_safe(value):
     return re.sub(r"([\\`*_{}\[\]()#+.!|~>-])", r"\\\1", text)
 
 
-def _unique_keys(pairs):
-    data = {}
-    for key, value in pairs:
-        if key in data:
-            raise ValueError("Duplicate JSON key")
-        data[key] = value
-    return data
-
-
-def _invalid_constant(value):
-    raise ValueError(f"Invalid JSON numeric constant: {value}")
+def parse_brief_observation_datetime(value):
+    """Validate the observation shape before Python can normalize invalid offsets."""
+    if not isinstance(value, str) or _OBSERVATION_DATE.fullmatch(value) is None:
+        raise ValueError("Invalid evidence observation date")
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("Invalid evidence observation date") from exc
 
 
 def _date_label(value):
     if value is None:
         return "n/a"
-    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[T ].+)?", value):
-        raise ValueError("Invalid evidence observation date")
-    try:
-        datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise ValueError("Invalid evidence observation date") from exc
+    parse_brief_observation_datetime(value)
     return value
 
 
 def _is_number(value, *, interest=False):
     if value is None:
         return False
-    if type(value) not in (int, float) or not math.isfinite(value):
+    if type(value) not in (int, float):
+        raise ValueError("Non-finite or nonnumeric evidence value")
+    try:
+        finite = math.isfinite(value)
+    except OverflowError as exc:
+        # JSON integers can exceed the finite floating-point range.
+        raise ValueError("Non-finite or nonnumeric evidence value") from exc
+    if not finite:
         raise ValueError("Non-finite or nonnumeric evidence value")
     if interest and not 0 <= value <= 100:
         raise ValueError("Out-of-range relative-interest index")
@@ -91,8 +102,7 @@ def review_saved_brief(raw, *, output_format="text", as_of=None, max_age_days=No
     if len(raw) > MAX_EVIDENCE_BYTES:
         raise ValueError("Demand Brief evidence exceeds 1 MiB")
     try:
-        evidence = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_keys,
-                              parse_constant=_invalid_constant)
+        evidence = load_evidence_json(raw, encoding="utf-8-sig")
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError("Demand Brief evidence is not valid UTF-8 JSON") from exc
     if not isinstance(evidence, dict) or type(evidence.get("schema_version")) is not int or evidence["schema_version"] != 1:
@@ -161,8 +171,14 @@ def review_saved_brief(raw, *, output_format="text", as_of=None, max_age_days=No
                 raise ValueError("Malformed keyword record")
             if not {"keyword", "latest_index", "latest_observation", "growth_3m_pct", "growth_1y_pct"} <= set(item):
                 raise ValueError("Missing keyword evidence fields")
-            keyword = item["keyword"].strip()
-            if not keyword or len(keyword) > 200:
+            raw_keyword = item["keyword"]
+            keyword = raw_keyword.strip()
+            # Keep evidence labels single-line and safe for terminal and report output.
+            if not keyword or len(keyword) > 200 or any(
+                ord(character) < 32 or 0x7F <= ord(character) <= 0x9F
+                or ord(character) in (0x2028, 0x2029)
+                for character in raw_keyword
+            ):
                 raise ValueError("Invalid keyword label")
             names.append(keyword.casefold())
             valid = _is_number(item.get("latest_index"), interest=True)
@@ -228,6 +244,8 @@ def review_saved_brief(raw, *, output_format="text", as_of=None, max_age_days=No
             lines.append(f"  {label}: {status} primary observation {observed_at} (age {days} day(s))")
     for name, failure in errors.items():
         if name not in seen:
+            if failure.get("component") == "growth":
+                raise ValueError("Growth failure requires a market record")
             lines.append(f"{name}: no market evidence; failure {failure['code']} (not ready)")
     if len(seen | set(errors)) > 2:
         raise ValueError("Demand Brief exceeds two-market scope")
@@ -260,9 +278,10 @@ def review_saved_brief(raw, *, output_format="text", as_of=None, max_age_days=No
                 )
             if item["growth_unavailable"]:
                 code = errors[name]["code"]
+                advice = f" {_RATE_LIMIT_ADVICE}" if code in _RATE_LIMIT_CODES else ""
                 rows.append(
                     f"- [ ] {name}: Growth unavailable ({code}); review the saved failure "
-                    "and leave growth conclusions undetermined."
+                    f"and leave growth conclusions undetermined.{advice}"
                 )
             if freshness_enabled:
                 for issue in item["freshness_exceptions"]:
@@ -280,8 +299,8 @@ def review_saved_brief(raw, *, output_format="text", as_of=None, max_age_days=No
             if name not in seen:
                 primary_gaps = True
                 direction = (
-                    "Do not bypass provider rate limits; wait for an authorized refresh."
-                    if failure["code"] == "rate_limited"
+                    _RATE_LIMIT_ADVICE
+                    if failure["code"] in _RATE_LIMIT_CODES
                     else "Investigate the saved failure before any authorized refresh."
                 )
                 rows.append(
@@ -434,18 +453,17 @@ def compare_saved_briefs(before_raw, after_raw, *, output_format="text", as_of=N
     if before_scope != after_scope:
         raise ValueError("Snapshots not comparable: market scope differs")
 
-    def keywords_by_market(document):
-        return {
-            market["market"]: {word["keyword"].strip().casefold() for word in market["keywords"]}
-            for market in document["markets"]
-        }
+    def keyword_scope(document):
+        # Review already enforces a single keyword set across all observed markets.
+        # A failure-only snapshot cannot establish a keyword scope.
+        if not document["markets"]:
+            return None
+        return {word["keyword"].strip().casefold() for word in document["markets"][0]["keywords"]}
 
-    before_keywords = keywords_by_market(before_data)
-    after_keywords = keywords_by_market(after_data)
-    for market in before_scope:
-        if market in before_keywords and market in after_keywords:
-            if before_keywords[market] != after_keywords[market]:
-                raise ValueError(f"Snapshots not comparable: keyword scope differs in {market}")
+    before_keywords = keyword_scope(before_data)
+    after_keywords = keyword_scope(after_data)
+    if before_keywords is not None and after_keywords is not None and before_keywords != after_keywords:
+        raise ValueError("Snapshots not comparable: keyword scope differs")
 
     source_markets = [
         {market["market"]: market for market in document["markets"]}
@@ -507,7 +525,7 @@ def compare_saved_briefs(before_raw, after_raw, *, output_format="text", as_of=N
     caveats = [
         "Do not compare normalized relative-interest indices across captures or markets.",
         "File order is user-declared; capture chronology and provider provenance are not authenticated.",
-        "Missing market records do not establish an identical keyword scope; coverage delta is unknown.",
+        "Missing market records leave coverage delta unknown; a failure-only snapshot cannot establish keyword scope.",
         "Only date-only primary observations are compared for earlier after-file dates; timestamps are unclassified.",
     ]
     if freshness_enabled:
@@ -550,8 +568,8 @@ def compare_saved_briefs(before_raw, after_raw, *, output_format="text", as_of=N
                 # A failed provider market has unknown coverage, never a measured loss.
                 code = after_failures.get(market, "unknown")
                 advice = (
-                    "Do not bypass provider rate limits; only retry under approved quotas."
-                    if code == "rate_limited"
+                    _RATE_LIMIT_ADVICE
+                    if code in _RATE_LIMIT_CODES
                     else "Investigate the saved failure before an authorized refresh."
                 )
                 rows.append(
@@ -607,10 +625,11 @@ def compare_saved_briefs(before_raw, after_raw, *, output_format="text", as_of=N
                     "verified capture chronology."
                 )
             if item["after"]["growth_unavailable"]:
+                code = after_failures.get(market, "unknown")
+                advice = f" {_RATE_LIMIT_ADVICE}" if code in _RATE_LIMIT_CODES else ""
                 rows.append(
                     f"- [ ] {market}: Growth unavailable "
-                    f"({after_failures.get(market, 'unknown')}); "
-                    "do not infer a trend direction."
+                    f"({code}); do not infer a trend direction.{advice}"
                 )
             warning_count = item["after"]["warning_count"]
             if warning_count:

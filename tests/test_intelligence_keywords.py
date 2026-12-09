@@ -53,6 +53,12 @@ def test_zero_width_space_does_not_fuse_distinct_keyword_tokens():
     assert normalize_keyword("AI\u200btools") != normalize_keyword("AItools")
 
 
+@pytest.mark.parametrize("separator", ["\v", "\f", "\u0085"])
+def test_unicode_whitespace_does_not_fuse_distinct_keyword_tokens(separator):
+    assert normalize_keyword(f"AI{separator}tools") == "ai tools"
+    assert normalize_keyword(f"AI{separator}tools") != normalize_keyword("AItools")
+
+
 @pytest.mark.parametrize("broken", ["", "   ", "...", "\u200d"])
 def test_bad_keywords_cannot_silently_enter_an_unnamed_cluster(broken):
     with pytest.raises(ValueError):
@@ -115,6 +121,29 @@ def test_brand_suffixes_and_negated_terms_must_never_fuzzy_merge():
     for left, right in candidates:
         result = cluster_keyword_signals([signal(left), signal(right)])
         assert result["cluster_count"] == 2, (left, right)
+
+
+@pytest.mark.parametrize("left,right", [
+    ("python 3.11 async tutorial", "python 3.12 async tutorial"),
+    ("iphone 15 pro max deals", "iphone 16 pro max deals"),
+    ("developer agent reliability technique 001", "developer agent reliability technique 002"),
+    ("gpt4 developer agent comparison", "gpt5 developer agent comparison"),
+    ("python 3.\u0661\u0661 async tutorial", "python 3.\u0661\u0662 async tutorial"),
+    ("developer comparison 12 13 guide", "developer comparison 13 12 guide"),
+])
+def test_numeric_identifiers_are_not_fuzzy_equivalent(left, right):
+    result = cluster_keyword_signals([signal(left), signal(right)])
+    assert result["cluster_count"] == 2
+    assert result["fuzzy_matched_records"] == 0
+
+
+def test_spelling_variants_with_same_numeric_identifiers_still_cluster():
+    result = cluster_keyword_signals([
+        signal("python 3.11 async tutorial"),
+        signal("python 3.11 async tutoral"),
+    ])
+    assert result["cluster_count"] == 1
+    assert result["fuzzy_matched_records"] == 1
 
 
 def test_diacritic_only_variants_and_distinct_programming_languages_preserved():

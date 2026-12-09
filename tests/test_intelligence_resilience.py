@@ -80,6 +80,42 @@ def test_failed_response_cache_expires_without_retry_loop(tmp_path, monkeypatch)
     assert len(calls) == 2
 
 
+@pytest.mark.parametrize(("location", "authentication_required"), [
+    ("https://cordis.europa.eu/oauth2/start?rd=SYNTHETIC_PRIVATE", True),
+    ("/oauth2/start?rd=SYNTHETIC_PRIVATE", True),
+    ("https://other.invalid/oauth2/start?rd=SYNTHETIC_PRIVATE", False),
+    ("https://cordis.europa.eu@other.invalid/oauth2/start", False),
+    ("///oauth2/start", False),
+    ("https://cordis.europa.eu/other", False),
+    ("https://cordis.europa.eu:8443/oauth2/start", False),
+    ("https://[malformed/oauth2/start", False),
+    ("", False),
+])
+def test_cordis_login_redirect_is_not_followed_or_disclosed(
+    tmp_path, monkeypatch, location, authentication_required,
+):
+    calls = []
+
+    def responder(req, timeout):
+        calls.append(req.full_url)
+        raise HTTPError(req.full_url, 302, "Found", {"Location": location}, io.BytesIO(b""))
+
+    _opener(monkeypatch, responder)
+    cache = core.BudgetCache(tmp_path)
+    plan = core.plan_source("cordis", keyword="battery", env={})
+    first = core.collect(plan, cache=cache, fetch=True)
+    replay = core.collect(plan, cache=cache, fetch=True)
+    assert first["status"] == "unavailable"
+    assert first["reason"] == "HTTPError"
+    assert first["http_status"] == 302
+    assert first["retry_automatically"] is False
+    assert (first.get("access_gate") == "authentication_required") is authentication_required
+    assert replay == {**first, "cache_hit": True}
+    assert calls == [plan.url]
+    assert "SYNTHETIC_PRIVATE" not in repr([first, replay])
+    assert "oauth2/start" not in repr([first, replay])
+
+
 def test_malformed_upstream_envelope_is_cached_not_demand(tmp_path, monkeypatch):
     calls = []
     def bad(req, timeout):

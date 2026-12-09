@@ -33,6 +33,7 @@ MAX_RESPONSE_BYTES = 256 * 1024
 MAX_RESULT_CHARS = 24000
 DEFAULT_TIMEOUT = 12
 MAX_LIMIT = 20
+TRANSIENT_FAILURE_CACHE_TTL = 45
 
 
 class IntelligenceError(ValueError):
@@ -222,6 +223,23 @@ def _safe_origin(plan: Plan) -> None:
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def _cordis_auth_redirect(plan: Plan, error: HTTPError) -> bool:
+    """Classify the known CORDIS login redirect without following or exposing it."""
+    if plan.source != "cordis" or error.code not in (301, 302, 303, 307, 308):
+        return False
+    location = error.headers.get("Location", "") if error.headers else ""
+    if not isinstance(location, str):
+        return False
+    try:
+        target = urlsplit(location)
+    except ValueError:
+        return False
+    same_origin = (target.scheme == "https" and target.netloc == "cordis.europa.eu")
+    relative = (not target.scheme and not target.netloc
+                and location.startswith("/") and not location.startswith("//"))
+    return (same_origin or relative) and target.path == "/oauth2/start"
 
 
 class BudgetCache:
@@ -472,6 +490,8 @@ def _collect_under_lock(
             "provider_access_denied" if exc.code in (401, 403) else
             "provider_unavailable"
         )
+        if _cordis_auth_redirect(plan, exc):
+            failure["access_gate"] = "authentication_required"
         if exc.code in (429, 503):
             retry_header = exc.headers.get("Retry-After", "") if exc.headers else ""
             delay = _retry_after_seconds(retry_header)
@@ -498,7 +518,7 @@ def _collect_under_lock(
                        else "provider_unavailable"
                    ),
                    "cache_hit": False}
-        store.save(identity, failure, 45)
+        store.save(identity, failure, TRANSIENT_FAILURE_CACHE_TTL)
         return failure
     from mcp_trendpulse.intelligence_evidence import (
         UnexpectedSourceShape, evidence_projection, require_public_github_rows,

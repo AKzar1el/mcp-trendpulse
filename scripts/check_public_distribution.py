@@ -41,6 +41,8 @@ def verify(dist_dir: Path) -> dict[str, object]:
         requirements = [r.lower() for r in metadata.get_all("Requires-Dist", [])]
         assert any(r.startswith("soupsieve>=4.0.0") for r in requirements)
         assert any(r.startswith("opentelemetry-api>=1.45.2") for r in requirements)
+        assert any(r.startswith("lxml-html-clean>=0.4.7") for r in requirements)
+        assert any(r.startswith("filelock>=4.3.0") for r in requirements)
         must_have = {
             "mcp_trendpulse/server.py",
             "mcp_trendpulse/hosted.py",

@@ -3,10 +3,14 @@
 import csv
 import io
 import json
-from datetime import datetime
 
 from mcp_trendpulse.brief_audit import _csv_safe
-from mcp_trendpulse.brief_review import _invalid_constant, _markdown_safe, _unique_keys
+from mcp_trendpulse.brief_review import _markdown_safe
+from mcp_trendpulse.evidence_json import load_evidence_json
+from mcp_trendpulse.rss_evidence_validation import (
+    RSS_PUBLISHER_MAX_LENGTH, RSS_TITLE_MAX_LENGTH, RSS_URL_MAX_LENGTH,
+    is_valid_rss_publication_date, is_valid_rss_text,
+)
 from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
 
 MAX_RSS_EVIDENCE_BYTES = 1024 * 1024
@@ -16,13 +20,7 @@ MAX_RSS_HEADLINES = 100
 def _text(value, field, *, max_length, optional=False):
     if value is None and optional:
         return None
-    if not isinstance(value, str) or not value.strip() or len(value) > max_length:
-        raise ValueError(f"Invalid saved RSS headline {field}")
-    # JSON also permits line separators that would split rendered report rows.
-    # Escaped lone UTF-16 surrogates cannot be emitted as UTF-8.
-    if any(ord(character) < 32 or ord(character) == 127
-           or ord(character) in (0x85, 0x2028, 0x2029)
-           or 0xD800 <= ord(character) <= 0xDFFF for character in value):
+    if not is_valid_rss_text(value, max_length=max_length):
         raise ValueError(f"Invalid saved RSS headline {field}")
     return value
 
@@ -30,11 +28,8 @@ def _text(value, field, *, max_length, optional=False):
 def _date(value):
     if value is None or value == "":
         return None
-    value = _text(value, "publish_date", max_length=64)
-    try:
-        datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise ValueError("Invalid saved RSS headline publish_date") from exc
+    if not is_valid_rss_publication_date(value):
+        raise ValueError("Invalid saved RSS headline publish_date")
     return value
 
 
@@ -66,20 +61,24 @@ def _publisher_breakdown(headlines, *, scope):
     }
 
 
+def _validate_headline_filter(contains):
+    if contains is not None:
+        if not isinstance(contains, str) or not contains.strip() or len(contains) > 120 or not contains.isprintable():
+            raise ValueError("RSS headline filter must be 1-120 printable characters")
+        return contains.strip()
+    return None
+
+
 def review_saved_rss_headlines(raw, *, output_format="markdown", contains=None,
                                publisher_breakdown=False):
     """Return a validated offline report and whether manual review is needed."""
     if output_format not in ("markdown", "json", "csv"):
         raise ValueError("Unsupported RSS review format")
-    if contains is not None:
-        if not isinstance(contains, str) or not contains.strip() or len(contains) > 120 or not contains.isprintable():
-            raise ValueError("RSS headline filter must be 1-120 printable characters")
-        contains = contains.strip()
+    contains = _validate_headline_filter(contains)
     if len(raw) > MAX_RSS_EVIDENCE_BYTES:
         raise ValueError("Saved RSS evidence exceeds 1 MiB")
     try:
-        payload = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_keys,
-                             parse_constant=_invalid_constant)
+        payload = load_evidence_json(raw, encoding="utf-8-sig")
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError("Saved RSS evidence is not UTF-8 JSON") from exc
     if not isinstance(payload, dict) or type(payload.get("schema_version")) is not int or payload["schema_version"] != 1:
@@ -98,15 +97,15 @@ def review_saved_rss_headlines(raw, *, output_format="markdown", contains=None,
     for position, item in enumerate(headlines, 1):
         if not isinstance(item, dict):
             raise ValueError(f"Invalid saved RSS headline #{position}")
-        title = _text(item.get("title"), "title", max_length=500)
-        url = _text(item.get("url"), "url", max_length=2048)
+        title = _text(item.get("title"), "title", max_length=RSS_TITLE_MAX_LENGTH)
+        url = _text(item.get("url"), "url", max_length=RSS_URL_MAX_LENGTH)
         if not is_google_news_rss_url(url):
             raise ValueError(f"Invalid saved RSS headline URL #{position}")
         publisher = item.get("publisher")
         if publisher == "":
             publisher = None
         else:
-            publisher = _text(publisher, "publisher", max_length=200, optional=True)
+            publisher = _text(publisher, "publisher", max_length=RSS_PUBLISHER_MAX_LENGTH, optional=True)
         publish_date = _date(item.get("publish_date"))
         missing_publishers += publisher is None
         missing_dates += publish_date is None

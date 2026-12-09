@@ -16,11 +16,11 @@ dependencies = [
     "cloudscraper>=1.2.71",
     "cryptography>=50.0.0",
     "fastmcp>=3.4.10,<4",
-    "filelock>=4.2.1",
+    "filelock>=4.3.0",
     "gnews>=0.4.1",
     "googlenewsdecoder>=0.1.7",
     "lxml[html-clean]>=6.1.1",
-    "lxml-html-clean>=0.4.4",
+    "lxml-html-clean>=0.4.7",
     "newspaper4k>=0.9.6",
     "nltk>=3.10.4",
     "opentelemetry-api>=1.45.2",
@@ -80,6 +80,8 @@ markers = [
 [project.urls]
 Homepage = "https://github.com/AKzar1el/mcp-trendpulse"
 Repository = "https://github.com/AKzar1el/mcp-trendpulse"
+"Project overview" = "https://tomiseregi.si/projects/digestseo-mcp-suite#digestseo-system-trendpulse"
+"DigestSEO ecosystem" = "https://digestseo.com/"
 Issues = "https://github.com/AKzar1el/mcp-trendpulse/issues"
 "Demand Brief" = "https://akzar1el.github.io/mcp-trendpulse/#demand-brief"
 

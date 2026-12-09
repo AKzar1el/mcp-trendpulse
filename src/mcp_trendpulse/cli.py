@@ -4,18 +4,25 @@ import hashlib
 import html
 import io
 import json
+import os
 import re
+import stat
 import sys
 from collections import defaultdict
 from contextlib import redirect_stdout
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import timezone
 from math import isfinite
 from pathlib import Path
 
 import click
 from mcp_trendpulse.config import GOOGLE_NEWS_MAX_RESULTS, load_environment
 from mcp_trendpulse.errors import ProviderError, ProviderErrorCode
+from mcp_trendpulse.rss_evidence_validation import (
+    RSS_DATE_MAX_LENGTH, RSS_PUBLISHER_MAX_LENGTH, RSS_TITLE_MAX_LENGTH, RSS_URL_MAX_LENGTH,
+    is_valid_rss_publication_date,
+)
+from mcp_trendpulse.rss_url_validation import is_google_news_rss_url
 # Delay heavyweight news/browser/NLP imports until a CLI command needs them.
 # Click help text preserves the underlying news API documentation.
 def _news_export(name):
@@ -223,18 +230,37 @@ def watch_remove(rule_id):
     click.echo(json.dumps({"id": rule_id, "deleted": deleted}, sort_keys=True))
 
 
+def _read_watch_evidence(path: Path) -> bytes:
+    from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES
+
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError("Evidence must be a regular file")
+    # On POSIX, nonblocking open also avoids hanging if a file is replaced by a FIFO.
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Evidence must be a regular file")
+        # Bound the read itself, even if the file grows concurrently.
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            payload = handle.read(MAX_EVIDENCE_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(payload) > MAX_EVIDENCE_BYTES:
+        raise ValueError("Evidence file exceeds 256 KiB")
+    return payload
+
+
 @watch.command("evaluate")
 @click.option("--id", "rule_id", required=True, help="Existing watch rule ID.")
 @click.option("--evidence", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True)
 @click.option("--dry-run", is_flag=True, help="Preview the decision without recording an alert or consuming cooldown.")
 def watch_evaluate(rule_id, evidence, dry_run):
-    from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES, WatchStore
+    from mcp_trendpulse.trend_watch import WatchStore
 
     try:
-        if evidence.stat().st_size > MAX_EVIDENCE_BYTES:
-            raise ValueError("Evidence file exceeds 256 KiB")
+        payload = _read_watch_evidence(evidence)
         store = WatchStore()
-        payload = evidence.read_bytes()
         result = store.preview(rule_id, payload) if dry_run else store.evaluate_and_record(rule_id, payload)
     except (OSError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
@@ -253,7 +279,8 @@ def watch_evaluate(rule_id, evidence, dry_run):
               help="Save a new UTF-8 preview file without overwriting an existing report.")
 def watch_preview_all(evidence_files, output_format, output_file):
     """Preview all saved watches against supplied matching series without network calls."""
-    from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES, WatchStore, evaluate_watch, parse_evidence
+    from mcp_trendpulse.evidence_json import load_evidence_json
+    from mcp_trendpulse.trend_watch import WatchStore, evaluate_watch, parse_evidence
 
     try:
         if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
@@ -268,13 +295,9 @@ def watch_preview_all(evidence_files, output_format, output_file):
         known = {(rule.keyword, rule.market) for rule in rules}
         series = {}
         for path in evidence_files:
-            if path.stat().st_size > MAX_EVIDENCE_BYTES:
-                raise ValueError("Evidence file exceeds 256 KiB")
-            payload = path.read_bytes()
-            if len(payload) > MAX_EVIDENCE_BYTES:
-                raise ValueError("Evidence file exceeds 256 KiB")
+            payload = _read_watch_evidence(path)
             try:
-                envelope = json.loads(payload.decode("utf-8"))
+                envelope = load_evidence_json(payload)
             except (UnicodeError, json.JSONDecodeError) as exc:
                 raise ValueError("Evidence must be valid UTF-8 JSON") from exc
             if not isinstance(envelope, dict):
@@ -392,13 +415,12 @@ def watch_preview_all(evidence_files, output_format, output_file):
 def watch_backtest(rule_id, evidence, growth_pct, minimum_interest, window, cooldown_days,
                    compare_baseline, output_format, output_file):
     """Simulate historic threshold decisions offline without updating cooldown."""
-    from mcp_trendpulse.trend_watch import MAX_EVIDENCE_BYTES, WatchStore
+    from mcp_trendpulse.trend_watch import WatchStore
 
     try:
-        if evidence.stat().st_size > MAX_EVIDENCE_BYTES:
-            raise ValueError("Evidence file exceeds 256 KiB")
+        payload = _read_watch_evidence(evidence)
         result = WatchStore().backtest(
-            rule_id, evidence.read_bytes(), growth_pct=growth_pct,
+            rule_id, payload, growth_pct=growth_pct,
             minimum_interest=minimum_interest, window=window, cooldown_days=cooldown_days,
             compare_baseline=compare_baseline,
         )
@@ -479,7 +501,7 @@ def keyword(keyword, period, max_results, no_nlp, headlines_only, headline_forma
         if save_json_dir is not None:
             raise click.UsageError("--save-json-dir is not supported with --headlines-only.")
         items = asyncio.run(get_provider_set().news.get_rss_headlines_by_keyword(keyword=keyword, period=period, max_results=max_results))
-        print_rss_headlines(items, output_format=headline_format, output_file=output_file)
+        print_rss_headlines(items, output_format=headline_format, output_file=output_file, max_results=max_results)
         if headline_format == "text":
             click.echo(f"Found {len(items)} RSS headlines for keyword '{keyword}'.")
         return
@@ -517,7 +539,7 @@ def location(location, period, max_results, no_nlp, headlines_only, headline_for
         if save_json_dir is not None:
             raise click.UsageError("--save-json-dir is not supported with --headlines-only.")
         items = asyncio.run(get_provider_set().news.get_rss_headlines_by_location(location=location, period=period, max_results=max_results))
-        print_rss_headlines(items, output_format=headline_format, output_file=output_file)
+        print_rss_headlines(items, output_format=headline_format, output_file=output_file, max_results=max_results)
         if headline_format == "text":
             click.echo(f"Found {len(items)} RSS headlines for location '{location}'.")
         return
@@ -555,7 +577,7 @@ def topic(topic, period, max_results, no_nlp, headlines_only, headline_format, o
         if save_json_dir is not None:
             raise click.UsageError("--save-json-dir is not supported with --headlines-only.")
         items = asyncio.run(get_provider_set().news.get_rss_headlines_by_topic(topic=topic, period=period, max_results=max_results))
-        print_rss_headlines(items, output_format=headline_format, output_file=output_file)
+        print_rss_headlines(items, output_format=headline_format, output_file=output_file, max_results=max_results)
         if headline_format == "text":
             click.echo(f"Found {len(items)} RSS headlines for topic '{topic}'.")
         return
@@ -616,7 +638,7 @@ def top(period, max_results, no_nlp, headlines_only, headline_format, output_fil
         if save_json_dir is not None:
             raise click.UsageError("--save-json-dir is not supported with --headlines-only.")
         items = asyncio.run(get_provider_set().news.get_rss_headlines_for_top_news(period=period, max_results=max_results))
-        print_rss_headlines(items, output_format=headline_format, output_file=output_file)
+        print_rss_headlines(items, output_format=headline_format, output_file=output_file, max_results=max_results)
         if headline_format == "text":
             click.echo(f"Found {len(items)} RSS headlines for top news.")
         return
@@ -650,7 +672,7 @@ def site(site, period, max_results, no_nlp, headlines_only, headline_format, out
         items = asyncio.run(get_provider_set().news.get_rss_headlines_by_site(
             site=site, period=period, max_results=max_results,
         ))
-        print_rss_headlines(items, output_format=headline_format, output_file=output_file)
+        print_rss_headlines(items, output_format=headline_format, output_file=output_file, max_results=max_results)
         if headline_format == "text":
             click.echo(f"Found {len(items)} RSS headlines for site '{site}'.")
         return
@@ -697,9 +719,10 @@ def _save_new_brief_report(destination, report, *, kind, label="Demand Brief"):
 def brief_review(evidence, review_format, output_file, as_of, max_age_days):
     """Review primary evidence coverage and incomplete markets from a saved JSON file."""
     from mcp_trendpulse.brief_review import MAX_EVIDENCE_BYTES, review_saved_brief
+    from mcp_trendpulse.evidence_json import open_regular_evidence
 
     try:
-        with evidence.open("rb") as handle:
+        with open_regular_evidence(evidence) as (handle, _):
             raw = handle.read(MAX_EVIDENCE_BYTES + 1)
         report, needs_attention = review_saved_brief(
             raw, output_format=review_format, as_of=as_of, max_age_days=max_age_days
@@ -726,14 +749,20 @@ def brief_review(evidence, review_format, output_file, as_of, max_age_days):
 def brief_compare(before_path, after_path, compare_format, output_file, as_of, max_age_days):
     """Compare two compatible saved evidence files without querying providers."""
     from mcp_trendpulse.brief_review import MAX_EVIDENCE_BYTES, compare_saved_briefs
+    from mcp_trendpulse.evidence_json import open_regular_evidence
 
     if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
         raise click.ClickException("Comparison destination must be a new file in an existing directory.")
     try:
-        with before_path.open("rb") as handle:
-            before_raw = handle.read(MAX_EVIDENCE_BYTES + 1)
-        with after_path.open("rb") as handle:
-            after_raw = handle.read(MAX_EVIDENCE_BYTES + 1)
+        with (
+            open_regular_evidence(before_path) as (before_handle, before_stat),
+            open_regular_evidence(after_path) as (after_handle, after_stat),
+        ):
+            # Compare the opened captures, not potentially replaced pathnames.
+            if os.path.samestat(before_stat, after_stat):
+                raise ValueError("Demand Brief comparison requires two distinct evidence files")
+            before_raw = before_handle.read(MAX_EVIDENCE_BYTES + 1)
+            after_raw = after_handle.read(MAX_EVIDENCE_BYTES + 1)
         report, needs_attention = compare_saved_briefs(
             before_raw, after_raw, output_format=compare_format,
             as_of=as_of, max_age_days=max_age_days,
@@ -791,6 +820,7 @@ def brief_audit(evidence_paths, audit_format, output_file, as_of, max_age_days):
               help="Show unverified publisher-label counts on unique saved headlines in scope.")
 def rss_review(evidence, review_format, output_file, contains, publisher_breakdown):
     """Review exact-URL duplicates, missing metadata and evidence limitations offline."""
+    from mcp_trendpulse.evidence_json import open_regular_evidence
     from mcp_trendpulse.rss_review import MAX_RSS_EVIDENCE_BYTES, review_saved_rss_headlines
 
     if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
@@ -798,7 +828,7 @@ def rss_review(evidence, review_format, output_file, contains, publisher_breakdo
     try:
         if evidence.is_symlink():
             raise ValueError("Symbolic-link RSS evidence is not supported")
-        with evidence.open("rb") as handle:
+        with open_regular_evidence(evidence) as (handle, _):
             raw = handle.read(MAX_RSS_EVIDENCE_BYTES + 1)
         report, needs_attention = review_saved_rss_headlines(
             raw, output_format=review_format, contains=contains,
@@ -818,28 +848,38 @@ def rss_review(evidence, review_format, output_file, contains, publisher_breakdo
               help="User-designated earlier schema-v1 RSS headline JSON file.")
 @click.option("--newer", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True,
               help="User-designated later schema-v1 RSS headline JSON file.")
+@click.option("--contains", type=str, default=None,
+              help="Select URLs whose saved title contains this literal text in either capture (case-insensitive).")
+@click.option("--sort-url", is_flag=True, help="Order exact URLs within each status instead of capture order.")
+@click.option("--show-retitles", is_flag=True, help="Include older/newer saved headline pairs in JSON or Markdown.")
+@click.option("--publisher-breakdown", is_flag=True, help="Compare unverified saved publisher labels in each capture.")
 @click.option("--format", "comparison_format", type=click.Choice(["markdown", "json", "csv"]),
               default="markdown", show_default=True)
 @click.option("--output-file", type=click.Path(dir_okay=False, path_type=Path), default=None,
               help="Save report as a new UTF-8 file without overwriting.")
-def rss_compare(older, newer, comparison_format, output_file):
+def rss_compare(older, newer, comparison_format, output_file, contains, sort_url, show_retitles, publisher_breakdown):
     """Compare exact saved Google News URLs without a network or provider request."""
+    from mcp_trendpulse.evidence_json import open_regular_evidence
     from mcp_trendpulse.rss_compare import compare_saved_rss_headlines
     from mcp_trendpulse.rss_review import MAX_RSS_EVIDENCE_BYTES
 
-    if older == newer or older.resolve() == newer.resolve():
-        raise click.ClickException("RSS comparison requires two distinct captures.")
     if output_file is not None and (output_file.exists() or not output_file.parent.is_dir()):
         raise click.ClickException("RSS comparison destination must be a new file in an existing directory.")
     try:
         if older.is_symlink() or newer.is_symlink():
             raise ValueError("Symbolic-link RSS evidence is not supported")
-        with older.open("rb") as handle:
-            older_raw = handle.read(MAX_RSS_EVIDENCE_BYTES + 1)
-        with newer.open("rb") as handle:
-            newer_raw = handle.read(MAX_RSS_EVIDENCE_BYTES + 1)
+        with (
+            open_regular_evidence(older) as (older_handle, older_stat),
+            open_regular_evidence(newer) as (newer_handle, newer_stat),
+        ):
+            # Compare the opened captures, not potentially replaced pathnames.
+            if os.path.samestat(older_stat, newer_stat):
+                raise click.ClickException("RSS comparison requires two distinct captures.")
+            older_raw = older_handle.read(MAX_RSS_EVIDENCE_BYTES + 1)
+            newer_raw = newer_handle.read(MAX_RSS_EVIDENCE_BYTES + 1)
         report, needs_attention = compare_saved_rss_headlines(
-            older_raw, newer_raw, output_format=comparison_format)
+            older_raw, newer_raw, output_format=comparison_format, contains=contains,
+            sort_url=sort_url, show_retitles=show_retitles, publisher_breakdown=publisher_breakdown)
     except (OSError, ValueError) as exc:
         raise click.ClickException(f"RSS headline comparison failed: {exc}") from exc
     if output_file is None:
@@ -1342,19 +1382,19 @@ def brief_pack(keywords, markets, timeframe, output_format, output_file, watch_e
 
 def _brief_observation_time(value):
     """Return UTC ordering time and a date- or timestamp-precision evidence label."""
+    from mcp_trendpulse.brief_review import parse_brief_observation_datetime
+
     text = str(value or "").strip()
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[T ].+)?", text):
-        return None
     try:
+        instant = parse_brief_observation_datetime(text)
         if len(text) == 10:
-            return datetime.fromisoformat(text).replace(tzinfo=timezone.utc), text
-        instant = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            return instant.replace(tzinfo=timezone.utc), text
         if instant.tzinfo is None:
             # Google may emit naive intraday labels: retain their unspecified zone in output.
             return instant.replace(tzinfo=timezone.utc), instant.isoformat()
         utc_instant = instant.astimezone(timezone.utc)
         return utc_instant, utc_instant.isoformat().replace("+00:00", "Z")
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
@@ -1423,7 +1463,7 @@ def _brief_number(value, *, interest=False):
         return None
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not isfinite(number) or (interest and not 0 <= number <= 100):
         return None
@@ -1454,23 +1494,62 @@ def _require_rss_headline_mode(output_format, headlines_only, output_file=None):
             raise click.ClickException("RSS headline destination must be a new file in an existing directory.")
 
 
-def print_rss_headlines(items, *, output_format="text", output_file=None):
+def _safe_terminal_text(value, *, multiline=False):
+    """Render untrusted metadata as inert text in both TTY and redirected output."""
+    rendered = []
+    for char in str(value):
+        if char == "\n" and multiline:
+            rendered.append("\n    ")
+        elif not char.isprintable():
+            rendered.append(char.encode("unicode_escape").decode("ascii"))
+        else:
+            rendered.append(char)
+    return "".join(rendered)
+
+
+def print_rss_headlines(items, *, output_format="text", output_file=None, max_results=GOOGLE_NEWS_MAX_RESULTS):
     """Emit genuine RSS metadata without treating headlines as full articles."""
+    if not isinstance(items, (list, tuple)):
+        raise click.ClickException("Invalid RSS headline result collection.")
+    if len(items) > max_results:
+        raise click.ClickException(f"RSS headline result exceeds requested limit ({max_results}).")
     headlines = []
     for item in items:
+        if not isinstance(item, dict):
+            raise click.ClickException("Invalid RSS headline metadata.")
         meta = item.get("meta_data") or {}
         if (not isinstance(meta, dict)
                 or meta.get("content_level") != "rss_headline_only"
                 or meta.get("source") != "google_news_rss"):
             raise click.ClickException("Unexpected RSS headline evidence level.")
         try:
-            headlines.append({
+            headline = {
                 "title": item["title"], "url": item["url"],
                 "publisher": item.get("meta_site_name"),
                 "publish_date": item["publish_date"],
-            })
+            }
         except KeyError as exc:
             raise click.ClickException("RSS headline missing required metadata.") from exc
+        if (any(not isinstance(headline[key], str) for key in ("title", "url", "publish_date"))
+                or (headline["publisher"] is not None and not isinstance(headline["publisher"], str))):
+            raise click.ClickException("Invalid RSS headline metadata.")
+        # Reject lone surrogates before emitting any row or opening an export file.
+        try:
+            for value in headline.values():
+                if value is not None:
+                    value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise click.ClickException("Invalid RSS headline Unicode.") from exc
+        if len(headline["url"]) > RSS_URL_MAX_LENGTH or not is_google_news_rss_url(headline["url"]):
+            raise click.ClickException("Invalid RSS headline URL.")
+        if (not headline["title"].strip() or len(headline["title"]) > RSS_TITLE_MAX_LENGTH
+                or (headline["publisher"] and not headline["publisher"].strip())
+                or len(headline["publisher"] or "") > RSS_PUBLISHER_MAX_LENGTH
+                or len(headline["publish_date"]) > RSS_DATE_MAX_LENGTH):
+            raise click.ClickException("Invalid RSS headline text bounds.")
+        if headline["publish_date"] and not is_valid_rss_publication_date(headline["publish_date"]):
+            raise click.ClickException("Invalid RSS headline publication date.")
+        headlines.append(headline)
     if output_format == "json":
         document = json.dumps({
             "schema_version": 1, "source": "google_news_rss",
@@ -1498,10 +1577,10 @@ def print_rss_headlines(items, *, output_format="text", output_file=None):
             _save_new_brief_report(output_file, out.getvalue(), kind="CSV", label="RSS headlines")
         return
     for headline in headlines:
-        click.echo(f"Title: {headline['title']}")
-        click.echo(f"Google News URL: {headline['url']}")
-        click.echo(f"Publisher: {headline['publisher'] or 'Unknown'}")
-        click.echo(f"Publish Date: {headline['publish_date']}")
+        click.echo(f"Title: {_safe_terminal_text(headline['title'])}")
+        click.echo(f"Google News URL: {_safe_terminal_text(headline['url'])}")
+        click.echo(f"Publisher: {_safe_terminal_text(headline['publisher'] or 'Unknown')}")
+        click.echo(f"Publish Date: {_safe_terminal_text(headline['publish_date'])}")
         click.echo("Content level: rss_headline_only (metadata, not article text)\n")
 
 
@@ -1524,12 +1603,12 @@ def print_articles(articles, *, export_dir=None):
                 raise click.ClickException(f"Article JSON already exists; refusing to overwrite: {path}")
 
     for index, article in enumerate(articles):
-        click.echo(f"Title: {article.title}")
-        click.echo(f"URL: {article.original_url}")
-        click.echo(f"Authors: {article.authors}")
-        click.echo(f"Publish Date: {article.publish_date}")
-        click.echo(f"Top Image: {article.top_image}")
-        click.echo(f"Summary: {article.summary}\n")
+        click.echo(f"Title: {_safe_terminal_text(article.title)}")
+        click.echo(f"URL: {_safe_terminal_text(article.original_url)}")
+        click.echo(f"Authors: {_safe_terminal_text(article.authors)}")
+        click.echo(f"Publish Date: {_safe_terminal_text(article.publish_date)}")
+        click.echo(f"Top Image: {_safe_terminal_text(article.top_image)}")
+        click.echo(f"Summary: {_safe_terminal_text(article.summary, multiline=True)}\n")
         if export_dir is not None:
             path = paths[index]
             try:
@@ -1583,11 +1662,9 @@ def intelligence_phrase_hypotheses(input_file, output_format):
     )
 
     try:
-        with input_file.open("rb") as file:
-            data = file.read(MAX_INPUT_BYTES + 1)
-        if len(data) > MAX_INPUT_BYTES:
-            raise ValueError("Input exceeds the bounded local JSON size")
-        payload = json.loads(data.decode("utf-8"))
+        payload = _load_bounded_intelligence_file(
+            input_file, MAX_INPUT_BYTES, "Input exceeds the bounded local JSON size",
+        )
         report = extract_phrase_hypotheses(payload)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError,
             json.JSONDecodeError):
@@ -1615,9 +1692,9 @@ def intelligence_cluster_keywords(input_file, threshold, output_format):
     from mcp_trendpulse.intelligence_keywords import cluster_keyword_signals
 
     try:
-        if input_file.stat().st_size > 128 * 1024:
-            raise ValueError("Input JSON cannot exceed 128 KiB")
-        payload = json.loads(input_file.read_text(encoding="utf-8"))
+        payload = _load_bounded_intelligence_file(
+            input_file, 128 * 1024, "Input JSON cannot exceed 128 KiB",
+        )
         if isinstance(payload, dict) and payload.get("mode") == (
             "google_trending_now_public_rss_source_attributed"
         ):
@@ -1698,9 +1775,7 @@ def intelligence_explore_evidence(term, country, source_file, timeframe, execute
 
     try:
         if source_file is not None:
-            if source_file.stat().st_size > 128 * 1024:
-                raise ValueError("Source input too large")
-            source_data = json.loads(source_file.read_text(encoding="utf-8"))
+            source_data = _load_bounded_intelligence_file(source_file, 128 * 1024, "Source input too large")
             seed = select_seed(term=term, country=country, source=source_data)
         else:
             seed = select_seed(term=term, country=country)
@@ -1977,11 +2052,10 @@ def intelligence_lifecycle(input_file, output_format):
     )
 
     try:
-        with input_file.open("rb") as handle:
-            raw = handle.read(MAX_INPUT_BYTES + 1)
-        if len(raw) > MAX_INPUT_BYTES:
-            raise ValueError("Input exceeds bounded file size")
-        report = analyze_lifecycle(json.loads(raw.decode("utf-8")))
+        payload = _load_bounded_intelligence_file(
+            input_file, MAX_INPUT_BYTES, "Input exceeds bounded file size",
+        )
+        report = analyze_lifecycle(payload)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError,
             json.JSONDecodeError):
         raise click.ClickException(
@@ -2008,11 +2082,10 @@ def intelligence_research_report(input_file, output_format):
     )
 
     try:
-        with input_file.open("rb") as source:
-            raw = source.read(MAX_INPUT_BYTES + 1)
-        if len(raw) > MAX_INPUT_BYTES:
-            raise ValueError("M14 input exceeds allowed size")
-        report = synthesize_public_research(json.loads(raw.decode("utf-8")))
+        payload = _load_bounded_intelligence_file(
+            input_file, MAX_INPUT_BYTES, "M14 input exceeds allowed size",
+        )
+        report = synthesize_public_research(payload)
     except (OSError, UnicodeError, ValueError, TypeError, KeyError,
             OverflowError, json.JSONDecodeError):
         # Never echo source tokens, file content or potentially private paths.
@@ -2129,11 +2202,11 @@ def intelligence_discover(lookback_days, limit, ted_date_slices, measure_trends,
         if keyword_evidence_file is not None:
             from mcp_trendpulse.intelligence_idea_map import MAX_EVIDENCE_BYTES
 
-            if keyword_evidence_file.stat().st_size > MAX_EVIDENCE_BYTES:
-                raise ValueError("Keyword evidence exceeds 64 KiB")
-            parsed_keyword_evidence = json.loads(
-                keyword_evidence_file.read_text(encoding="utf-8")
+            parsed_keyword_evidence = _load_bounded_intelligence_file(
+                keyword_evidence_file, MAX_EVIDENCE_BYTES, "Keyword evidence exceeds 64 KiB",
             )
+            if not isinstance(parsed_keyword_evidence, dict):
+                raise ValueError("Keyword evidence must be an object")
         response = discover_current(
             lookback_days=lookback_days, limit=limit, execute=execute,
             ted_date_slices=int(ted_date_slices), measure_trends=measure_trends,
@@ -2233,7 +2306,6 @@ def intelligence_hunt(topics, sources, lookback_days, execute, record_history,
         click.echo(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
 
-
 @intelligence.command("concept-validate")
 @click.option("--concept", required=True, help="3-80 character research concept.")
 @click.option("--tag", "stack_tag", default=None,
@@ -2261,6 +2333,17 @@ def intelligence_concept_validate(concept, stack_tag, dataset_id, devpost_urls, 
     click.echo(json.dumps(response, ensure_ascii=False, sort_keys=True))
 
 
+def _load_bounded_intelligence_file(path: Path, max_bytes: int, size_error: str):
+    from mcp_trendpulse.evidence_json import load_evidence_json, open_regular_evidence
+
+    # Bound the read itself rather than trusting a potentially stale file size.
+    with open_regular_evidence(path) as (handle, _):
+        raw = handle.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(size_error)
+    return load_evidence_json(raw)
+
+
 @intelligence.command("observe")
 @click.option("--input-json", "input_path", required=True,
               type=click.Path(exists=True, dir_okay=False, path_type=Path))
@@ -2269,9 +2352,7 @@ def intelligence_observe(input_path):
     from mcp_trendpulse.intelligence_observations import observe_source_snapshots
 
     try:
-        if input_path.stat().st_size > 220_000:
-            raise ValueError("Observation batch exceeds 220 KB")
-        request = json.loads(input_path.read_text(encoding="utf-8"))
+        request = _load_bounded_intelligence_file(input_path, 220_000, "Observation batch exceeds 220 KB")
         if not isinstance(request, dict):
             raise ValueError("Observation input must be a JSON object")
         response = observe_source_snapshots(
@@ -2303,9 +2384,7 @@ def intelligence_opportunities_evaluate(input_path):
     from mcp_trendpulse.intelligence_opportunities import evaluate_opportunities
 
     try:
-        if input_path.stat().st_size > 180_000:
-            raise ValueError("Opportunity file exceeds 180 KB")
-        request = json.loads(input_path.read_text(encoding="utf-8"))
+        request = _load_bounded_intelligence_file(input_path, 180_000, "Opportunity file exceeds 180 KB")
         if not isinstance(request, dict):
             raise ValueError("Opportunity file must contain a JSON object")
         response = evaluate_opportunities(
@@ -2328,9 +2407,7 @@ def intelligence_opportunities_backtest(input_path, k):
     from mcp_trendpulse.intelligence_backtest import walk_forward_evaluation
 
     try:
-        if input_path.stat().st_size > 180_000:
-            raise ValueError("Backtest file exceeds 180 KB")
-        samples = json.loads(input_path.read_text(encoding="utf-8"))
+        samples = _load_bounded_intelligence_file(input_path, 180_000, "Backtest file exceeds 180 KB")
         if not isinstance(samples, list):
             raise ValueError("Backtest requires a list of historical examples")
         result = walk_forward_evaluation(samples, k=k)
@@ -2457,9 +2534,9 @@ def intelligence_jobs_analyze(source, company, input_path):
     from mcp_trendpulse.intelligence_jobs import extract_job_pains, normalize_jobs
 
     try:
-        if input_path.stat().st_size > 512 * 1024:
-            raise ValueError("Input exceeds 512 KiB; split into bounded batches")
-        response = json.loads(input_path.read_text(encoding="utf-8"))
+        response = _load_bounded_intelligence_file(
+            input_path, 512 * 1024, "Input exceeds 512 KiB; split into bounded batches",
+        )
         jobs = normalize_jobs(source, company, response)
         result = extract_job_pains(jobs)
     except (UnicodeError, json.JSONDecodeError, OSError, ValueError) as exc:

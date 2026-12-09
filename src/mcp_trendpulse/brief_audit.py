@@ -13,6 +13,7 @@ from mcp_trendpulse.brief_review import (
     _markdown_safe,
     review_saved_brief,
 )
+from mcp_trendpulse.evidence_json import open_regular_evidence
 
 MAX_AUDIT_FILES = 12
 _CAVEATS = [
@@ -45,11 +46,12 @@ def audit_saved_briefs(paths, *, output_format="markdown", as_of=None, max_age_d
         try:
             if path.is_symlink():
                 raise ValueError("Symbolic-link evidence is not supported")
-            identity = str(path.resolve(strict=True)).casefold()
-            if identity in seen:
-                raise ValueError("Duplicate evidence file")
-            seen.add(identity)
-            with path.open("rb") as handle:
+            with open_regular_evidence(path) as (handle, file_stat):
+                # Deduplicate the actual opened capture, including hard links.
+                identity = (file_stat.st_dev, file_stat.st_ino) if file_stat.st_ino else path.resolve(strict=True)
+                if identity in seen:
+                    raise ValueError("Duplicate evidence file")
+                seen.add(identity)
                 raw = handle.read(MAX_EVIDENCE_BYTES + 1)
             review_text, review_required = review_saved_brief(
                 raw, output_format="json", as_of=as_of, max_age_days=max_age_days,
