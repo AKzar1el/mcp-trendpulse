@@ -11,11 +11,8 @@ def is_google_news_rss_url(value: object) -> bool:
     """Return whether value has the canonical Google News RSS article URL shape."""
     if not isinstance(value, str) or not value or "\\" in value:
         return False
-    if any(
-        character.isspace() or ord(character) < 32 or 0x7F <= ord(character) <= 0x9F
-        or 0xD800 <= ord(character) <= 0xDFFF
-        for character in value
-    ):
+    # Raw invisible Unicode (including bidi controls) can obscure displayed URL provenance.
+    if any(character.isspace() or not character.isprintable() for character in value):
         return False
     try:
         parsed = urlsplit(value)
