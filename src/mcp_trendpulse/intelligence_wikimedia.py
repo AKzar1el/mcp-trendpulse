@@ -124,7 +124,8 @@ def _metadata(body: Any, *, title: str) -> str:
         return "redirect_requires_canonical_title"
     if "missing" in page or "invalid" in page:
         return "article_not_found"
-    if page.get("ns") != 0 or type(page.get("pageid")) is not int:
+    namespace, page_id = page.get("ns"), page.get("pageid")
+    if type(namespace) is not int or namespace != 0 or type(page_id) is not int or page_id <= 0:
         return "invalid_article_metadata"
     reported_title = page.get("title")
     if not isinstance(reported_title, str) or reported_title.casefold() != title.casefold():
