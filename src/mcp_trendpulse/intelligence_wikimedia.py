@@ -290,7 +290,7 @@ def _cached(
         if at.tzinfo is None or at.utcoffset() is None:
             return None
         at = at.astimezone(timezone.utc)
-    except (TypeError, ValueError, KeyError):
+    except (TypeError, ValueError, KeyError, OverflowError):
         return None
     if at > observed or at < observed - timedelta(days=2):
         return None
@@ -301,7 +301,8 @@ def _cached(
     if (
         type(original) is not int or type(rejected) is not int
         or not 0 <= rejected <= original <= MAX_DAYS * 2
-        or not isinstance(rows, list) or status not in _CACHED_STATUSES
+        or not isinstance(rows, list) or not isinstance(status, str)
+        or status not in _CACHED_STATUSES
     ):
         return None
     checked = []
