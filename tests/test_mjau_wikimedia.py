@@ -452,6 +452,31 @@ def test_corrupted_cache_records_are_not_echoed_and_cannot_bypass_quota(tmp_path
     assert "DONT_ECHO" not in repr(blocked)
 
 
+@pytest.mark.parametrize(("field", "value"), [
+    ("status", []),
+    ("status", {"value": "observed"}),
+    ("observed_at", "0001-01-01T00:00:00+01:00"),
+    ("observed_at", "9999-12-31T23:59:59-01:00"),
+])
+def test_malformed_cached_fields_are_refetched(tmp_path, field, value):
+    client = Fetcher()
+    first = run(tmp_path, client)
+    assert first["status"] == "observed"
+    store = BudgetCache(tmp_path)
+    key = wiki._cache_key(project=PROJECT, title=TITLE, window=wiki._window(7, END, NOW))
+    prior = store.cached(key)
+    assert isinstance(prior, dict)
+    store.save(key, {**prior, field: value}, wiki.CACHE_TTL_SECONDS)
+
+    refreshed = run(tmp_path, client)
+    assert refreshed["status"] == "observed"
+    assert not refreshed["cache_hit"] and refreshed["requests_attempted"] == 2
+    assert refreshed["rows"] == first["rows"]
+    assert len(client.calls) == 4
+    assert run(tmp_path, client)["cache_hit"] is True
+    assert len(client.calls) == 4
+
+
 def test_cached_partial_rows_must_account_for_every_source_row(tmp_path):
     client = Fetcher(view=series(count=13))
     first = run(tmp_path, client)
