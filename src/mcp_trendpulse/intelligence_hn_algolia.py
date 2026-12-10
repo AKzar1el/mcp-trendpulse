@@ -113,9 +113,9 @@ def _params(query: str, tag: str, limit: int, window: dict[str, Any]) -> dict[st
 
 
 def _key(query: str, tag: str, limit: int, window: dict[str, Any]) -> str:
-    # Earlier samples may have retained ambiguous story/comment identities.
+    # Older samples did not retain the exact page count for revalidation.
     payload = json.dumps(
-        ["mjau_m07_v3", query.casefold(), tag, limit, window],
+        ["mjau_m07_v4", query.casefold(), tag, limit, window],
         ensure_ascii=False, separators=(",", ":"), sort_keys=True,
     )
     return "mjau_hn:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -201,6 +201,7 @@ def _parse(
             or not 1 <= payload["hitsPerPage"] <= MAX_RESULTS
             or len(hits) > limit or len(hits) > payload["hitsPerPage"]
             or total < len(hits)
+            or (total > 0 and pages == 0)
             or (total == 0 and pages > 1)):
         return {"status": "invalid_source_shape"}
     unique = {}
