@@ -27,6 +27,22 @@ CASES: tuple[tuple[str, str, dict[str, Any]], ...] = (
     ("cellar", "legal_metadata", {"source": "cellar", "keyword": TOPIC, "limit": 2}),
     ("usaspending", "public_awards", {"source": "usaspending", "keyword": TOPIC, "limit": 2}),
 )
+# Keep the independent client's expectations explicit rather than trusting
+# provenance returned by the server under test.
+SOURCE_PROVENANCE = {
+    "cordis": (
+        "https://cordis.europa.eu/datalab/sparql/query",
+        "https://cordis.europa.eu/about/sparql",
+    ),
+    "cellar": (
+        "https://publications.europa.eu/webapi/rdf/sparql",
+        "https://op.europa.eu/en/web/cellar/cellar-data/metadata/knowledge-graph",
+    ),
+    "usaspending": (
+        "https://api.usaspending.gov/api/v2/search/spending_by_award/",
+        "https://api.usaspending.gov/docs/endpoints",
+    ),
+}
 
 
 def assess(observations: list[dict[str, Any]]) -> dict[str, Any]:
@@ -140,10 +156,10 @@ def offline_safety_tests() -> int:
                 "source": source,
                 "status": "unavailable" if self.unavailable and source == "cordis" else "observed",
                 "evidence_level": "public_source_snapshot_not_purchasing_validation",
-                "source_documentation": "test-fixture",
+                "source_documentation": SOURCE_PROVENANCE[source][1],
                 "retrieved_at": example["retrieved_at"],
                 "observations": {"record_count": 1, "sample": [{"topic": TOPIC}]},
-                "source_url": "https://example.invalid",
+                "source_url": SOURCE_PROVENANCE[source][0],
                 "cache_hit": replay,
             }
             if self.unavailable and source == "cordis":
@@ -295,8 +311,21 @@ async def probe_sources(session: ClientSession) -> list[dict[str, Any]]:
             continue
         if first.get("evidence_level") != "public_source_snapshot_not_purchasing_validation":
             raise AssertionError("Source was incorrectly promoted to purchasing proof")
-        if not first.get("source_documentation") or not first.get("retrieved_at"):
-            raise AssertionError("Provider provenance or observation date missing")
+        expected_url, expected_docs = SOURCE_PROVENANCE[source]
+        if (first.get("source_url") != expected_url
+                or first.get("source_documentation") != expected_docs):
+            raise AssertionError("Unexpected provider provenance")
+        retrieved_at = first.get("retrieved_at")
+        try:
+            if not isinstance(retrieved_at, str):
+                raise ValueError("Expected a timestamp string")
+            parsed_time = datetime.fromisoformat(retrieved_at)
+            if parsed_time.utcoffset() is None:
+                raise ValueError("Expected a timezone-aware timestamp")
+        except (ValueError, OverflowError):
+            raise AssertionError("Invalid retrieval time") from None
+        if first.get("cache_hit") is not False:
+            raise AssertionError("Expected a cold cache miss on the first request")
         projections = first.get("observations")
         if not isinstance(projections, dict):
             raise AssertionError(f"{source}: no usable evidence rows")
