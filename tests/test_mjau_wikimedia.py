@@ -1,6 +1,7 @@
 """M06 Wikimedia daily article views: source-scoped, quota-safe offline tests."""
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -287,6 +288,62 @@ def test_partial_source_rejections_and_duplicates_not_full_coverage(tmp_path):
     out = run(tmp_path, client)
     assert out["status"] in {"invalid_source_scope", "observed_partial"}
     assert out["comparison"]["change_percent_only_if_both_complete_and_prior_positive"] is None
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_conflicting_daily_counts_are_excluded_independent_of_order(tmp_path, reverse):
+    items = series()["items"]
+    conflict = {**items[8], "views": 9999}
+    items.extend([conflict, items[8].copy()])
+    if reverse:
+        items.reverse()
+    client = Fetcher(view={"items": items})
+    report = run(tmp_path, client)
+    assert report["status"] == "observed_partial"
+    assert report["source_rows_received"] == 16
+    assert report["source_rows_rejected"] == 3
+    assert report["missing_dates"] == ["2026-11-12"]
+    assert len(report["rows"]) == len(report["signals"]) == 13
+    assert report["comparison"]["current_window"]["views_sum"] is None
+    assert report["comparison"]["change_percent_only_if_both_complete_and_prior_positive"] is None
+    cached = run(tmp_path, client)
+    assert cached["cache_hit"] is True
+    assert cached["rows"] == report["rows"]
+    assert cached["comparison"] == report["comparison"]
+    assert len(client.calls) == 2
+
+
+def test_identical_daily_duplicates_preserve_unambiguous_counts(tmp_path):
+    items = series()["items"]
+    items.append(items[8].copy())
+    report = run(tmp_path, Fetcher(view={"items": items}))
+    assert report["status"] == "observed_partial"
+    assert report["source_rows_rejected"] == 1
+    assert report["missing_dates"] == []
+    assert len(report["rows"]) == 14
+    assert report["comparison"]["change_percent_only_if_both_complete_and_prior_positive"] == 6.8
+
+
+def test_legacy_first_wins_cache_is_not_reused(tmp_path):
+    window = wiki._window(7, END, NOW)
+    old_material = json.dumps(
+        ["mjau_m06_v1", PROJECT, TITLE, window],
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    )
+    old_key = "mjau_wikimedia:" + hashlib.sha256(old_material.encode("utf-8")).hexdigest()
+    rows = [{"date": (datetime(2026, 11, 4) + timedelta(days=i)).date().isoformat(),
+             "views": 100 + i} for i in range(14)]
+    BudgetCache(tmp_path).save(old_key, {
+        "project": PROJECT, "article_title": TITLE, "window": window,
+        "article_verification": "verified_canonical_article", "observed_at": NOW.isoformat(),
+        "status": "observed_partial", "rows": rows, "source_rows_received": 15,
+        "source_rows_rejected": 1,
+    }, wiki.CACHE_TTL_SECONDS)
+    client = Fetcher()
+    report = run(tmp_path, client)
+    assert report["cache_hit"] is False
+    assert report["status"] == "observed"
+    assert len(client.calls) == 2
 
 
 @pytest.mark.parametrize(("first", "second", "expected"), [

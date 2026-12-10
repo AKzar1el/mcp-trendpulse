@@ -103,7 +103,7 @@ def _cache_key(
     *, project: str, title: str, window: dict[str, str | int],
 ) -> str:
     content = json.dumps(
-        ["mjau_m06_v1", project, title, window],
+        ["mjau_m06_v2", project, title, window],
         ensure_ascii=False, sort_keys=True, separators=(",", ":"),
     )
     return "mjau_wikimedia:" + hashlib.sha256(content.encode("utf-8")).hexdigest()
@@ -158,12 +158,10 @@ def _views(
     while cursor <= until:
         expected.add(cursor.isoformat())
         cursor += timedelta(days=1)
-    rows = []
-    seen = set()
-    rejected = 0
+    counts = {}
+    conflicts = set()
     for item in items:
         if not isinstance(item, dict):
-            rejected += 1
             continue
         raw_time = item.get("timestamp")
         reported_title = item.get("article")
@@ -187,17 +185,20 @@ def _views(
         try:
             parsed = _date(day)
         except ValueError:
-            rejected += 1
             continue
         count = _count(item.get("views"))
-        if parsed.isoformat() not in expected or day in seen or count is None:
-            rejected += 1
+        if parsed.isoformat() not in expected or count is None or day in conflicts:
             continue
-        seen.add(day)
-        rows.append({"date": day, "views": count})
+        # A conflicting observation makes the entire day unknown, not first-wins.
+        if day in counts and counts[day] != count:
+            del counts[day]
+            conflicts.add(day)
+        else:
+            counts[day] = count
 
-    rows.sort(key=lambda r: r["date"])
-    missing = sorted(expected - seen)
+    rows = [{"date": day, "views": count} for day, count in sorted(counts.items())]
+    rejected = len(items) - len(rows)
+    missing = sorted(expected - counts.keys())
     if not rows and items:
         status = "invalid_source_shape"
     elif not rows:
