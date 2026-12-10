@@ -1,6 +1,7 @@
 """M07 Hacker News Algolia: one-page, source-grounded, zero-network tests."""
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timezone, timedelta
 from io import BytesIO
@@ -402,6 +403,40 @@ def test_empty_page_with_additional_pages_is_not_no_data(tmp_path):
     refreshed = run(tmp_path, client)
     assert refreshed["status"] == "no_data" and not refreshed["cache_hit"]
     assert len(client.calls) == 2
+
+
+@pytest.mark.parametrize("tag", ["story", "comment"])
+def test_positive_hits_with_zero_pages_are_not_evidence(tmp_path, tag):
+    hit = story() if tag == "story" else comment()
+    client = Fetcher(data=payload(hit, pages=0))
+    out = run(tmp_path, client, tag=tag)
+    assert out["status"] == "invalid_source_shape"
+    assert out["records"] == [] and out["signals"] == []
+
+    client.data = payload(hit)
+    refreshed = run(tmp_path, client, tag=tag)
+    assert refreshed["status"] == "observed" and not refreshed["cache_hit"]
+    assert len(client.calls) == 2
+    assert run(tmp_path, client, tag=tag)["cache_hit"] is True
+
+
+def test_legacy_cache_without_page_count_is_not_replayed(tmp_path, monkeypatch):
+    window = hn._observed_scope(tag="story", days=14, limit=10, observed_at=NOW)
+    legacy_payload = json.dumps(
+        ["mjau_m07_v3", QUERY.casefold(), "story", 10, window],
+        ensure_ascii=False, separators=(",", ":"), sort_keys=True,
+    )
+    legacy_key = "mjau_hn:" + hashlib.sha256(legacy_payload.encode("utf-8")).hexdigest()
+    client = Fetcher()
+    with monkeypatch.context() as legacy:
+        legacy.setattr(hn, "_key", lambda *_args: legacy_key)
+        assert run(tmp_path, client)["status"] == "observed"
+    assert BudgetCache(tmp_path).cached(legacy_key) is not None
+
+    refreshed = run(tmp_path, client)
+    assert refreshed["status"] == "observed" and not refreshed["cache_hit"]
+    assert len(client.calls) == 2
+    assert run(tmp_path, client)["cache_hit"] is True
 
 
 def test_cached_empty_page_with_additional_pages_is_refetched(tmp_path):
