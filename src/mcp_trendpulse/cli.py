@@ -1948,6 +1948,16 @@ def intelligence_github_problems(query, repository, days, limit, execute, output
         click.echo(format_github_problems(report))
 
 
+def _emit_package_download_signals(report):
+    """Export only source-attributed signals in the offline analysis input shape."""
+    if report["status"] == "planned":
+        raise click.ClickException("signals-json requires --execute; preview contains no evidence")
+    if report["status"] not in ("observed", "observed_partial") or not report["signals"]:
+        raise click.ClickException(f"No exportable package evidence: {report['status']}")
+    click.echo(json.dumps({"signals": report["signals"]}, ensure_ascii=False,
+                          allow_nan=False, sort_keys=True))
+
+
 @intelligence.command("npm-downloads")
 @click.option("--package", "package_name", required=True,
               help="Exact npm name; supports @scope/name, no bulk or version query.")
@@ -1956,7 +1966,8 @@ def intelligence_github_problems(query, repository, days, limit, execute, output
 @click.option("--execute", is_flag=True,
               help="Opt in to one public npm downloads API request, or validated cache.")
 @click.option("--format", "output_format",
-              type=click.Choice(["text", "json"]), default="text", show_default=True)
+              type=click.Choice(["text", "json", "signals-json"]), default="text",
+              show_default=True, help="signals-json exports typed offline evidence (requires --execute).")
 def intelligence_npm_downloads(package_name, days, execute, output_format):
     """M09: npm package tarball requests, not users or purchase demand."""
     from mcp_trendpulse.intelligence_package_downloads import (
@@ -1971,7 +1982,9 @@ def intelligence_npm_downloads(package_name, days, execute, output_format):
         raise click.ClickException(
             "Invalid npm package name or daily history window"
         ) from None
-    if output_format == "json":
+    if output_format == "signals-json":
+        _emit_package_download_signals(report)
+    elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
         click.echo(format_package_downloads(report))
@@ -1985,7 +1998,8 @@ def intelligence_npm_downloads(package_name, days, execute, output_format):
 @click.option("--execute", is_flag=True,
               help="Opt in to one public PyPI Stats request or validated cache.")
 @click.option("--format", "output_format",
-              type=click.Choice(["text", "json"]), default="text", show_default=True)
+              type=click.Choice(["text", "json", "signals-json"]), default="text",
+              show_default=True, help="signals-json exports typed offline evidence (requires --execute).")
 def intelligence_pypi_downloads(package_name, days, execute, output_format):
     """M10: PyPI Stats downloads excluding known mirrors, not unique users."""
     from mcp_trendpulse.intelligence_package_downloads import (
@@ -2000,7 +2014,9 @@ def intelligence_pypi_downloads(package_name, days, execute, output_format):
         raise click.ClickException(
             "Invalid PyPI package name or daily history window"
         ) from None
-    if output_format == "json":
+    if output_format == "signals-json":
+        _emit_package_download_signals(report)
+    elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
         click.echo(format_package_downloads(report))
