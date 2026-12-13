@@ -346,6 +346,8 @@ def test_stratified_live_path_bounded_three_ted_windows_and_private_history(
     monkeypatch, tmp_path,
 ):
     calls = []
+    # This path uses the current date; keep the synthetic tenders reviewable.
+    deadline = (date.today() + timedelta(days=30)).isoformat()
     def fake_collect(plan, **kwargs):
         assert kwargs["fetch"] is True
         calls.append(plan.source)
@@ -362,7 +364,7 @@ def test_stratified_live_path_bounded_three_ted_windows_and_private_history(
         rows = []
         for i in range(plan.body["limit"]):
             n = 800000 + 25 * idx + i
-            raw = _rich_ted(f"{n}-2026", f"Buyer {n}", "72222300")
+            raw = _rich_ted(f"{n}-2026", f"Buyer {n}", "72222300", deadline=deadline)
             raw["publication-date"] = source_day
             raw["unneeded_personal_vendor_metadata"] = "NEVER_LEAK_VENDOR"
             rows.append(raw)
