@@ -459,7 +459,13 @@ def _validation_action(
     }
 
 
-def synthesize_public_research(payload: Any) -> dict[str, Any]:
+class SourceSelectionError(ValueError):
+    """The requested source IDs are absent from validated input evidence."""
+
+
+def synthesize_public_research(
+    payload: Any, *, source_ids: tuple[str, ...] = (),
+) -> dict[str, Any]:
     """Build a no-network, source-auditable research report from M00 signals."""
     if isinstance(payload, list):
         raw = payload
@@ -483,6 +489,18 @@ def synthesize_public_research(payload: Any) -> dict[str, Any]:
     source_records = sorted(
         [_checked_signal(row) for row in raw], key=_sortkey,
     )
+    selection = {}
+    if source_ids:
+        selected = set(source_ids)
+        if not selected <= {record.source_id for record in source_records}:
+            raise SourceSelectionError("Requested source IDs not present in validated input")
+        # Validate every supplied observation before excluding any of them.
+        source_records = [record for record in source_records if record.source_id in selected]
+        selection["input_selection"] = {
+            "source_ids": sorted(selected),
+            "supplied_signal_records": len(raw),
+            "excluded_signal_records": len(raw) - len(source_records),
+        }
     unique: dict[tuple[Any, ...], TrendSignal] = {}
     for record in source_records:
         unique.setdefault(_identity(record), record)
@@ -674,9 +692,10 @@ def synthesize_public_research(payload: Any) -> dict[str, Any]:
         "paid_services_used": False,
         "site_property_required": False,
         "new_background_automation_created": False,
-        "input_signal_records": len(raw),
+        "input_signal_records": len(source_records),
         "deduplicated_source_records": len(records),
-        "exact_input_duplicates_collapsed": len(raw) - len(records),
+        "exact_input_duplicates_collapsed": len(source_records) - len(records),
+        **selection,
         "source_metric_values_aggregated": False,
         "semantic_equivalence_or_causality_verified": False,
         "market_demand_score": None,
@@ -746,6 +765,12 @@ def format_public_research(report: dict[str, Any]) -> str:
         f" ({len(report['observed_query_candidates'])} previewed)",
         f"Lexical keyword families: {len(report['keyword_families'])}",
     ]
+    if selection := report.get("input_selection"):
+        lines.insert(2, (
+            f"Selected sources: {', '.join(selection['source_ids'])} "
+            f"({selection['excluded_signal_records']} of {selection['supplied_signal_records']} "
+            "supplied records excluded)"
+        ))
     for rise in report["rising_queries"][:4]:
         first = f"{rise['first_window_start']}..{rise['first_window_end']}"
         second = f"{rise['second_window_start']}..{rise['second_window_end']}"
