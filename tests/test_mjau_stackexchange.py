@@ -416,3 +416,69 @@ def test_cli_offline_preview_is_json_and_no_quota():
     ])
     assert bad.exit_code != 0
     assert "invalid" in bad.output.lower()
+
+
+@pytest.mark.parametrize("more", [False, True])
+def test_cli_signal_export_feeds_offline_research(tmp_path, monkeypatch, more):
+    client = Fetcher(envelope(question(), question(120034569, day=CREATED-timedelta(days=1)), more=more))
+    discover = se.discover_stackoverflow_questions
+    store = BudgetCache(tmp_path / "cache")
+    monkeypatch.setattr(se, "discover_stackoverflow_questions", lambda **kwargs: discover(
+        **kwargs, observed_at=NOW, cache=store, fetcher=client,
+    ))
+    runner = CliRunner()
+    args = ["intelligence", "stackexchange-questions", "--tag", TAG, "--term", TERM,
+            "--execute", "--format", "signals-json"]
+    exported = runner.invoke(cli, args)
+    assert exported.exit_code == 0, exported.output
+    payload = json.loads(exported.stdout)
+    assert set(payload) == {"signals"}
+    assert len(payload["signals"]) == 2
+    for signal in payload["signals"]:
+        assert signal["source_id"] == "stackexchange_question_mentions"
+        assert signal["coverage_status"] == "partial"
+        assert signal["metric_unit"] == "questions"
+        assert signal["provenance"]["is_observed_search_query"] is False
+        assert signal["source_url"] == se.URL
+    assert "DO_NOT_EXPOSE" not in exported.stdout
+    assert runner.invoke(cli, args).stdout == exported.stdout
+    full = runner.invoke(cli, [*args[:-1], "json"])
+    assert full.exit_code == 0, full.output
+    assert json.loads(full.stdout)["signals"] == payload["signals"]
+    evidence = tmp_path / "signals.json"
+    evidence.write_text(exported.stdout, encoding="utf-8")
+    result = runner.invoke(cli, ["intelligence", "research-report", "--input",
+                                str(evidence), "--format", "json"])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["network_performed"] is False
+    assert report["input_signal_records"] == 2
+    assert report["market_demand_score"] is None
+    observations = [item for group in report["developer_problem_evidence"]
+                    for item in group["observations"]]
+    assert len(observations) == 2
+    assert all(item["partial_source_value"] == 1 and item["measured_value"] is None
+               for item in observations)
+    assert len(client.calls) == 1
+
+
+@pytest.mark.parametrize("payload,status", [
+    (envelope(), "no_data"),
+    (envelope(question(tag="java")), "invalid_source_shape"),
+])
+def test_cli_signal_export_refuses_preview_and_nonobserved_data(tmp_path, monkeypatch, payload, status):
+    client = Fetcher(payload)
+    discover = se.discover_stackoverflow_questions
+    monkeypatch.setattr(se, "discover_stackoverflow_questions", lambda **kwargs: discover(
+        **kwargs, observed_at=NOW, cache=BudgetCache(tmp_path), fetcher=client,
+    ))
+    runner = CliRunner()
+    args = ["intelligence", "stackexchange-questions", "--tag", TAG, "--format", "signals-json"]
+    preview = runner.invoke(cli, args)
+    assert preview.exit_code != 0 and not preview.stdout
+    assert "--execute" in preview.stderr
+    assert not client.calls
+    unavailable = runner.invoke(cli, [*args, "--execute"])
+    assert unavailable.exit_code != 0 and not unavailable.stdout
+    assert status in unavailable.stderr
+    assert len(client.calls) == 1
