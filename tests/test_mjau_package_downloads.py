@@ -481,3 +481,70 @@ def test_cli_two_preview_commands_json_and_invalid_input():
             "--format", "json",
         ])
         assert bad.exit_code != 0 and "invalid" in bad.output.lower()
+
+
+@pytest.mark.parametrize("ecosystem,payload,days,expected_coverage", [
+    ("npm", npm_data(), 7, "observed"),
+    ("npm", npm_data(days=30), 30, "observed"),
+    ("pypi", pypi_data(missing=(10,)), 7, "partial"),
+])
+def test_cli_signal_export_feeds_offline_reports(
+    tmp_path, monkeypatch, ecosystem, payload, days, expected_coverage,
+):
+    client = Client(payload)
+    discover = packages.discover_package_downloads
+    store = BudgetCache(tmp_path / "cache")
+    monkeypatch.setattr(packages, "discover_package_downloads", lambda **kwargs: discover(
+        **kwargs, observed_at=NOW, cache=store, fetcher=client,
+    ))
+    runner = CliRunner()
+    args = ["intelligence", f"{ecosystem}-downloads", "--package",
+            payload["package"], "--days", str(days), "--execute", "--format", "signals-json"]
+    exported = runner.invoke(cli, args)
+    assert exported.exit_code == 0, exported.output
+    data = json.loads(exported.stdout)
+    assert set(data) == {"signals"}
+    assert data["signals"]
+    assert {s["coverage_status"] for s in data["signals"]} == {expected_coverage}
+    assert all(s["source_id"] == f"{ecosystem}_package_downloads" for s in data["signals"])
+    assert runner.invoke(cli, args).stdout == exported.stdout
+    full_report = runner.invoke(cli, [*args[:-1], "json"])
+    assert full_report.exit_code == 0, full_report.output
+    assert json.loads(full_report.stdout)["signals"] == data["signals"]
+    assert len(client.calls) == 1
+    evidence = tmp_path / "signals.json"
+    evidence.write_text(exported.stdout, encoding="utf-8")
+    for command in ("lifecycle", "research-report"):
+        result = runner.invoke(cli, ["intelligence", command, "--input",
+                                    str(evidence), "--format", "json"])
+        assert result.exit_code == 0, result.output
+        report = json.loads(result.stdout)
+        assert report["network_performed"] is False
+        if command == "lifecycle":
+            assert report["series"][0]["source_id"] == f"{ecosystem}_package_downloads"
+            assert (report["series"][0]["comparison"] is not None) == (days == 30)
+        else:
+            assert report["input_signal_records"] == len(data["signals"])
+            assert report["package_adoption_evidence"][0]["source_id"] == (
+                f"{ecosystem}_package_downloads"
+            )
+            assert report["market_demand_score"] is None
+    assert len(client.calls) == 1
+
+
+def test_cli_signal_export_refuses_preview_and_unavailable_data(tmp_path, monkeypatch):
+    client = Client(None, http=404)
+    discover = packages.discover_package_downloads
+    monkeypatch.setattr(packages, "discover_package_downloads", lambda **kwargs: discover(
+        **kwargs, observed_at=NOW, cache=BudgetCache(tmp_path), fetcher=client,
+    ))
+    runner = CliRunner()
+    args = ["intelligence", "npm-downloads", "--package", "zod", "--format", "signals-json"]
+    preview = runner.invoke(cli, args)
+    assert preview.exit_code != 0 and not preview.stdout
+    assert "--execute" in preview.stderr
+    assert not client.calls
+    unavailable = runner.invoke(cli, [*args, "--execute"])
+    assert unavailable.exit_code != 0 and not unavailable.stdout
+    assert "package_not_found_or_data_unavailable" in unavailable.stderr
+    assert len(client.calls) == 1
