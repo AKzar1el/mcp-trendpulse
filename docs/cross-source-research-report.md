@@ -169,6 +169,12 @@ The JSON report provides the canonical M14 fields:
   source boundaries, missing country market, partial provider
   coverage, unverified user need and lack of business/revenue data.
   Fundamental gaps take precedence over per-source partial warnings.
+  Once rising-query evidence exists, discussion or package activity only
+  changes the recommended next step when a positive public-source record
+  matches the exact term, known country and language, overlaps the latest
+  seven-day window, and comes from a distinct source ID. Other supplied
+  records remain visible as context, not corroboration. A lexical/scope
+  match still does not verify equivalent meaning or buyer demand.
   The next action is human-directed and never launches a task.
 - `source_diversity_exact_term_only` and `source_inventory`:
   distinguish the number of distinct primary-source IDs in a
