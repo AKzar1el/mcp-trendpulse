@@ -1667,7 +1667,7 @@ def intelligence_signal_schema(output_format):
 @intelligence.command("phrase-hypotheses")
 @click.option("--input", "input_file", type=click.Path(
     exists=True, dir_okay=False, path_type=Path), required=True,
-    help="Offline JSON with up to 80 typed source signals, public titles or notes.")
+    help="Offline JSON with up to 80 evidence items or exported typed signals.")
 @click.option("--format", "output_format", type=click.Choice(["text", "json"]),
               default="text", show_default=True)
 def intelligence_phrase_hypotheses(input_file, output_format):
