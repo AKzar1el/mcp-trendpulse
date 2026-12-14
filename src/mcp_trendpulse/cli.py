@@ -1856,8 +1856,9 @@ def intelligence_bing_keywords(term, country, language, kind, start_date, end_da
               help="Last current-period day YYYY-MM-DD, at least two UTC days old.")
 @click.option("--execute", is_flag=True,
               help="Opt in to up to two quota-reserved Wikimedia read-only requests.")
-@click.option("--format", "output_format", type=click.Choice(["text", "json"]),
-              default="text", show_default=True)
+@click.option("--format", "output_format", type=click.Choice(["text", "json", "signals-json"]),
+              default="text", show_default=True,
+              help="signals-json exports typed offline evidence (requires --execute).")
 def intelligence_wikimedia_pageviews(article, project, days, end_date, execute, output_format):
     """M06: daily user pageviews; never site analytics or search volume."""
     from mcp_trendpulse.intelligence_wikimedia import (
@@ -1873,7 +1874,9 @@ def intelligence_wikimedia_pageviews(article, project, days, end_date, execute, 
         raise click.ClickException(
             "Invalid Wikimedia project, exact article title, or comparison period"
         ) from None
-    if output_format == "json":
+    if output_format == "signals-json":
+        _emit_offline_signals(report, "Wikimedia pageview")
+    elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
         click.echo(format_pageviews(report))
@@ -1948,6 +1951,16 @@ def intelligence_github_problems(query, repository, days, limit, execute, output
         click.echo(format_github_problems(report))
 
 
+def _emit_offline_signals(report, evidence_kind):
+    """Export only source-attributed signals in the offline analysis input shape."""
+    if report["status"] == "planned":
+        raise click.ClickException("signals-json requires --execute; preview contains no evidence")
+    if report["status"] not in ("observed", "observed_partial") or not report["signals"]:
+        raise click.ClickException(f"No exportable {evidence_kind} evidence: {report['status']}")
+    click.echo(json.dumps({"signals": report["signals"]}, ensure_ascii=False,
+                          allow_nan=False, sort_keys=True))
+
+
 @intelligence.command("npm-downloads")
 @click.option("--package", "package_name", required=True,
               help="Exact npm name; supports @scope/name, no bulk or version query.")
@@ -1956,7 +1969,8 @@ def intelligence_github_problems(query, repository, days, limit, execute, output
 @click.option("--execute", is_flag=True,
               help="Opt in to one public npm downloads API request, or validated cache.")
 @click.option("--format", "output_format",
-              type=click.Choice(["text", "json"]), default="text", show_default=True)
+              type=click.Choice(["text", "json", "signals-json"]), default="text",
+              show_default=True, help="signals-json exports typed offline evidence (requires --execute).")
 def intelligence_npm_downloads(package_name, days, execute, output_format):
     """M09: npm package tarball requests, not users or purchase demand."""
     from mcp_trendpulse.intelligence_package_downloads import (
@@ -1971,7 +1985,9 @@ def intelligence_npm_downloads(package_name, days, execute, output_format):
         raise click.ClickException(
             "Invalid npm package name or daily history window"
         ) from None
-    if output_format == "json":
+    if output_format == "signals-json":
+        _emit_offline_signals(report, "package")
+    elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
         click.echo(format_package_downloads(report))
@@ -1985,7 +2001,8 @@ def intelligence_npm_downloads(package_name, days, execute, output_format):
 @click.option("--execute", is_flag=True,
               help="Opt in to one public PyPI Stats request or validated cache.")
 @click.option("--format", "output_format",
-              type=click.Choice(["text", "json"]), default="text", show_default=True)
+              type=click.Choice(["text", "json", "signals-json"]), default="text",
+              show_default=True, help="signals-json exports typed offline evidence (requires --execute).")
 def intelligence_pypi_downloads(package_name, days, execute, output_format):
     """M10: PyPI Stats downloads excluding known mirrors, not unique users."""
     from mcp_trendpulse.intelligence_package_downloads import (
@@ -2000,7 +2017,9 @@ def intelligence_pypi_downloads(package_name, days, execute, output_format):
         raise click.ClickException(
             "Invalid PyPI package name or daily history window"
         ) from None
-    if output_format == "json":
+    if output_format == "signals-json":
+        _emit_offline_signals(report, "package")
+    elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
         click.echo(format_package_downloads(report))
@@ -2017,8 +2036,9 @@ def intelligence_pypi_downloads(package_name, days, execute, output_format):
               show_default=True, help="First-page question sample cap.")
 @click.option("--execute", is_flag=True,
               help="Opt in to one keyless and quota-checked Stack Exchange API query.")
-@click.option("--format", "output_format", type=click.Choice(["text", "json"]),
-              default="text", show_default=True)
+@click.option("--format", "output_format", type=click.Choice(["text", "json", "signals-json"]),
+              default="text", show_default=True,
+              help="signals-json exports typed offline evidence (requires --execute).")
 def intelligence_stackexchange_questions(tag, term, days, limit, execute, output_format):
     """M11: public question recurrence, not customer demand or search volume."""
     from mcp_trendpulse.intelligence_stackexchange import (
@@ -2033,7 +2053,9 @@ def intelligence_stackexchange_questions(tag, term, days, limit, execute, output
         raise click.ClickException(
             "Invalid Stack Overflow tag, literal phrase or UTC search window"
         ) from None
-    if output_format == "json":
+    if output_format == "signals-json":
+        _emit_offline_signals(report, "Stack Exchange question")
+    elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
         click.echo(format_stackexchange_report(report))

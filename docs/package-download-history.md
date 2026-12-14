@@ -84,6 +84,33 @@ limit never leads to a zero-install inference.
 
 ## Free-only caps and network boundary
 
+For downstream offline analysis, both package commands support
+`--format signals-json`. This emits only the existing validated M00
+`{"signals": [...]}` input shape, preserving each signal's source, unit,
+date, sampling scope, and coverage status. No manual JSON extraction or
+additional provider request is needed beyond the existing `--execute`
+path (including its validated cache). The normal text and JSON formats
+remain unchanged.
+
+For example, in a shell that redirects stdout as UTF-8 (such as Bash or
+PowerShell 7), choose a new output file:
+
+```bash
+uv run --locked mcp-trendpulse-cli intelligence npm-downloads --package zod --days 30 --execute --format signals-json > npm-signals.json
+uv run --locked mcp-trendpulse-cli intelligence lifecycle --input npm-signals.json --format text
+uv run --locked mcp-trendpulse-cli intelligence research-report --input npm-signals.json --format text
+```
+
+Use `pypi-downloads --package pydantic` for the separate PyPI source.
+Only observed or partially observed results containing real typed
+signals are exported; preview, no data, cooldown, and other unavailable
+outcomes exit nonzero with a status message on stderr, not an empty or
+zero-valued evidence payload. Check the export exit status before using
+the redirected file (shells may create an empty file on failure).
+Partial coverage remains partial. Seven daily points are insufficient
+for the default two-window lifecycle comparison, and even a 30-day
+export is not guaranteed to have sufficient comparable observations.
+
 - Offline is default, and CLI help/preview never opens the SQLite store
   or invokes a provider.
 - Each uncached --execute call reserves **one** durable provider operation
