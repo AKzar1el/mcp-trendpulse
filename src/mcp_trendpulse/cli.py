@@ -2379,7 +2379,11 @@ def _load_bounded_intelligence_file(path: Path, max_bytes: int, size_error: str)
         raw = handle.read(max_bytes + 1)
     if len(raw) > max_bytes:
         raise ValueError(size_error)
-    return load_evidence_json(raw)
+    # Windows PowerShell 5.1 redirects stdout as BOM-marked UTF-16LE.
+    # Keep the byte cap and strict JSON validation; never guess an encoding.
+    if raw.startswith(b"\xff\xfe") and not raw.startswith(b"\xff\xfe\x00\x00"):
+        return load_evidence_json(raw[2:], encoding="utf-16-le")
+    return load_evidence_json(raw, encoding="utf-8-sig")
 
 
 @intelligence.command("observe")

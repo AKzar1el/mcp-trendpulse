@@ -29,8 +29,9 @@ uv run --locked mcp-trendpulse-cli intelligence research-report --input wikimedi
 uv run --locked mcp-trendpulse-cli intelligence cluster-keywords --input wikimedia-signals.json --format json
 ```
 
-Use a shell that redirects stdout as UTF-8 without a byte order mark (such as
-Bash or PowerShell 7). The export retains only the original typed daily
+Prefer UTF-8 stdout redirection (Bash or PowerShell 7); see
+[local file encoding support](cross-source-research-report.md#run-with-genuine-previously-verified-source-evidence).
+The export retains only the original typed daily
 observations, including explicit zero counts, source URLs and provenance.
 Missing dates remain absent rather than becoming zero. A partially covered
 window can export its measured days; retain the full `json` report to inspect

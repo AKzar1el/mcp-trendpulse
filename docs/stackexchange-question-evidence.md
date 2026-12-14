@@ -32,8 +32,9 @@ signals instead of the full provider report:
     uv run --locked mcp-trendpulse-cli intelligence stackexchange-questions --tag python --term timeout --days 14 --limit 10 --execute --format signals-json > stackexchange-signals.json
     uv run --locked mcp-trendpulse-cli intelligence research-report --input stackexchange-signals.json --format text
 
-Use a shell that redirects stdout as UTF-8 without a byte order mark
-(such as Bash or PowerShell 7). The export retains the
+Prefer UTF-8 stdout redirection (Bash or PowerShell 7); see
+[local file encoding support](cross-source-research-report.md#run-with-genuine-previously-verified-source-evidence).
+The export retains the
 original partial coverage, source and manual phrase provenance. It does
 not include full question records or turn sampled counts into total
 demand. A preview, empty result or unavailable provider produces a
