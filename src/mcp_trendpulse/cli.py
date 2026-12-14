@@ -145,8 +145,9 @@ def bigquery_sql(country, kind, limit, snapshot_date, region_code, dma_id):
               help="Operator-owned Google Cloud sandbox project; never used without --execute.")
 @click.option("--execute", is_flag=True,
               help="Allow dry run and one bounded public query only if project has NO billing account.")
-@click.option("--format", "output_format", type=click.Choice(["json", "text"]),
-              default="json", show_default=True)
+@click.option("--format", "output_format", type=click.Choice(["json", "text", "signals-json"]),
+              default="json", show_default=True,
+              help="signals-json exports typed offline evidence (requires --execute).")
 def bigquery_discover(country, kind, limit, snapshot_date, region_code, dma_id,
                       project_id, execute, output_format):
     """Discover public source terms without a site property or paid fallback."""
@@ -160,6 +161,20 @@ def bigquery_discover(country, kind, limit, snapshot_date, region_code, dma_id,
         )
     except ValueError as exc:
         raise click.BadParameter(str(exc)) from exc
+    if output_format == "signals-json":
+        # Discovery already validated the geographic filters. Keep them on the
+        # typed records when the enclosing SQL/report metadata is discarded.
+        scope_suffix = f"; subdivision {region_code}" if region_code else (
+            f"; US DMA {dma_id}" if dma_id else ""
+        )
+        signals = []
+        for original in result["signals"]:
+            signal = {**original, "sampling_scope": original["sampling_scope"] + scope_suffix}
+            if result["status"] == "observed_partial":
+                signal["coverage_status"] = "partial"
+            signals.append(signal)
+        _emit_offline_signals({**result, "signals": signals}, "BigQuery rank")
+        return
     if output_format == "json":
         click.echo(json.dumps(result, ensure_ascii=False, allow_nan=False, sort_keys=True))
         return
