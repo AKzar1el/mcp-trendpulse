@@ -26,6 +26,7 @@ report, use the `signals-json` format:
 ```powershell
 uv run --locked mcp-trendpulse-cli intelligence wikimedia-pageviews --article "Python (programming language)" --project en.wikipedia.org --days 7 --end-date 2026-11-17 --execute --format signals-json > wikimedia-signals.json
 uv run --locked mcp-trendpulse-cli intelligence research-report --input wikimedia-signals.json --format text
+uv run --locked mcp-trendpulse-cli intelligence cluster-keywords --input wikimedia-signals.json --format json
 ```
 
 Use a shell that redirects stdout as UTF-8 without a byte order mark (such as
@@ -36,6 +37,9 @@ window can export its measured days; retain the full `json` report to inspect
 window completeness, missing dates, quota and source status. A preview, empty
 result or unavailable provider exits nonzero without JSON on stdout. The
 research-report command is offline and does not infer demand or unique readers.
+The cluster-keywords command accepts the same exported bundle without conversion;
+its lexical groups preserve separate source measurements and market scopes,
+not combined pageviews or search demand.
 
 The `--article` argument is an **exact wiki page title**, not a URL, search phrase, pageview redirect, disambiguation label, article search, or unverified topic-to-page mapping. A site does not need to be owned by the user. Specify the language/project explicitly: `en.wikipedia.org` and `sl.wikipedia.org` are distinct data sources. The wiki language is **not** the geographic location of readers. The CLI does not infer readers' countries from the language or site project.
 

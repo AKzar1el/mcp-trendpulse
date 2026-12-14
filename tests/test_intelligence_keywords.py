@@ -243,6 +243,35 @@ def test_cli_rejects_unknown_json_shape_and_oversized_document(tmp_path):
     assert oversized.exit_code != 0
 
 
+def test_cli_signal_bundle_matches_array_without_merging_market_scopes(tmp_path):
+    records = [signal("agent reliability checker", country=country).model_dump(mode="json")
+               for country in ("GB", "US")]
+    path = tmp_path / "signals.json"
+    args = ["intelligence", "cluster-keywords", "--input", str(path), "--format", "json"]
+    runner = CliRunner()
+    path.write_text(json.dumps(records), encoding="utf-8")
+    array = runner.invoke(cli, args)
+    assert array.exit_code == 0, array.output
+    path.write_text(json.dumps({"signals": records}), encoding="utf-8")
+    bundle = runner.invoke(cli, args)
+    assert bundle.exit_code == 0, bundle.output
+    assert json.loads(bundle.output) == json.loads(array.output)
+    assert json.loads(bundle.output)["cluster_count"] == 2
+
+
+@pytest.mark.parametrize("payload", [
+    {"signals": [], "unexpected": "private-marker"},
+    {"signals": "private-marker"},
+    {"signals": [{"invalid": "private-marker"}]},
+])
+def test_cli_rejects_invalid_signal_bundles_without_echoing_content(tmp_path, payload):
+    path = tmp_path / "signals.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["intelligence", "cluster-keywords", "--input", str(path)])
+    assert result.exit_code != 0
+    assert "private-marker" not in result.output
+
+
 def test_does_not_silently_strip_source_provenance():
     source = signal("agent reliability checker")
     report = cluster_keyword_signals([source])
