@@ -685,6 +685,62 @@ def test_cli_error_does_not_echo_sensitive_payload_or_oversized_file(tmp_path):
     assert "SUPER_PRIVATE_SECRET" not in invalid.output
 
 
+def test_source_selection_matches_explicit_subset_and_preserves_input_counts():
+    payload = json.loads(FIXTURE.read_text("utf-8"))
+    rows = payload["signals"] if isinstance(payload, dict) else payload
+    ids = ("pypi_package_downloads", "npm_package_downloads")
+    subset = [row for row in rows if row["source_id"] in ids]
+    filtered = synthesize_public_research(payload, source_ids=ids + ids[:1])
+    selection = filtered.pop("input_selection")
+    assert selection == {
+        "source_ids": sorted(ids),
+        "supplied_signal_records": len(rows),
+        "excluded_signal_records": len(rows) - len(subset),
+    }
+    assert filtered == synthesize_public_research(subset)
+    assert filtered["input_signal_records"] == 14
+    assert filtered["source_provider_operations"] == 0
+    assert "input_selection" not in synthesize_public_research(payload)
+
+
+def test_source_selection_counts_duplicates_only_within_selected_rows():
+    selected = record()
+    omitted = record(metric="npm_package_downloads")
+    report = synthesize_public_research(
+        [selected, selected, omitted, omitted], source_ids=(selected["source_id"],),
+    )
+    assert report["input_signal_records"] == 2
+    assert report["deduplicated_source_records"] == 1
+    assert report["exact_input_duplicates_collapsed"] == 1
+    assert report["input_selection"]["excluded_signal_records"] == 2
+
+
+def test_source_selection_validates_even_excluded_rows():
+    selected = record()
+    omitted = record(metric="npm_package_downloads")
+    omitted["source_url"] = "https://localhost/private"
+    with pytest.raises(ValueError):
+        synthesize_public_research([selected, omitted], source_ids=(selected["source_id"],))
+
+
+def test_cli_source_selection_text_json_and_unknown_source():
+    runner = CliRunner()
+    args = ["intelligence", "research-report", "--input", str(FIXTURE),
+            "--source-id", "npm_package_downloads"]
+    result = runner.invoke(cli, args + ["--format", "json"])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    assert report["input_signal_records"] == 7
+    assert report["input_selection"]["excluded_signal_records"] == 35
+    human = runner.invoke(cli, args)
+    assert human.exit_code == 0, human.output
+    assert "Selected sources: npm_package_downloads" in human.output
+    assert "35 of 42" in human.output
+    invalid = runner.invoke(cli, args + ["--source-id", "PRIVATE_MISSING_SOURCE"])
+    assert invalid.exit_code == 1
+    assert "PRIVATE_MISSING_SOURCE" not in invalid.output
+
+
 def test_qualification_of_relative_interest_does_not_leak_absolute_volume():
     out = synthesize_public_research([record(
         metric="google_trends_normalized_interest",

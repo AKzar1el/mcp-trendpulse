@@ -2094,20 +2094,24 @@ def intelligence_lifecycle(input_file, output_format):
 @click.option("--input", "input_file", required=True, type=click.Path(
     exists=True, dir_okay=False, path_type=Path),
     help="Bounded offline JSON with 1-120 fully typed M00 signals.")
+@click.option("--source-id", "source_ids", multiple=True,
+              help="Select exact source IDs present in the input; repeat to compare sources.")
 @click.option("--format", "output_format",
               type=click.Choice(["text", "json"]), default="text",
               show_default=True)
-def intelligence_research_report(input_file, output_format):
+def intelligence_research_report(input_file, source_ids, output_format):
     """M14: read-only cross-source research, no live provider or demand score."""
     from mcp_trendpulse.intelligence_research import (
-        MAX_INPUT_BYTES, format_public_research, synthesize_public_research,
+        MAX_INPUT_BYTES, SourceSelectionError, format_public_research, synthesize_public_research,
     )
 
     try:
         payload = _load_bounded_intelligence_file(
             input_file, MAX_INPUT_BYTES, "M14 input exceeds allowed size",
         )
-        report = synthesize_public_research(payload)
+        report = synthesize_public_research(payload, source_ids=source_ids)
+    except SourceSelectionError:
+        raise click.ClickException("Requested source IDs not present in validated input") from None
     except (OSError, UnicodeError, ValueError, TypeError, KeyError,
             OverflowError, json.JSONDecodeError):
         # Never echo source tokens, file content or potentially private paths.
