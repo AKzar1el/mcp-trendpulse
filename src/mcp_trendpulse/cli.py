@@ -1679,6 +1679,41 @@ def intelligence_phrase_hypotheses(input_file, output_format):
         click.echo(format_phrase_hypotheses(report))
 
 
+@intelligence.command("compose-signals")
+@click.option("--input", "input_files", multiple=True, required=True, type=click.Path(
+    exists=True, dir_okay=False, path_type=Path),
+    help="Repeat for saved typed signal lists or signals-json bundles; no network.")
+def intelligence_compose_signals(input_files):
+    """Combine saved source signals into a single bounded M14-compatible JSON bundle."""
+    from mcp_trendpulse.evidence_json import load_evidence_json, open_regular_evidence
+    from mcp_trendpulse.intelligence_research import (
+        MAX_INPUT_BYTES, MAX_INPUT_SIGNALS, compose_research_signals,
+    )
+
+    try:
+        if len(input_files) > MAX_INPUT_SIGNALS:
+            raise ValueError("Too many input files")
+        remaining = MAX_INPUT_BYTES
+        payloads = []
+        for path in input_files:
+            with open_regular_evidence(path) as (handle, _):
+                raw = handle.read(remaining + 1)
+            if len(raw) > remaining:
+                raise ValueError("Combined input exceeds allowed size")
+            remaining -= len(raw)
+            payloads.append(load_evidence_json(raw))
+        bundle = compose_research_signals(payloads)
+        output = json.dumps(bundle, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        # Account for the newline (including Windows CRLF) and the bundle wrapper.
+        if len(output.encode("utf-8")) + 2 > MAX_INPUT_BYTES:
+            raise ValueError("Combined output exceeds allowed size")
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError,
+            OverflowError, json.JSONDecodeError):
+        raise click.ClickException("Invalid, unsafe or oversized offline signal bundle JSON") from None
+
+    click.echo(output)
+
+
 @intelligence.command("cluster-keywords")
 @click.option("--input", "input_file", type=click.Path(
     exists=True, dir_okay=False, path_type=Path), required=True,

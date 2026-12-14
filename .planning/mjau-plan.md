@@ -872,6 +872,16 @@ separately on the exact pushed M11 code commit.
   providers/units/markets and no manufactured market demand score.
   Duplicate exact source records collapse deterministically;
   truncated references/families and source gaps are explicit.
+- **M14 offline workflow refinement (2026-12-14):**
+  `intelligence compose-signals --input <file> --input <file>`
+  combines previously exported typed signal bundles without manual JSON
+  edits. The combined files and output stay within 128 KiB, with 1-120
+  original validated records; partial coverage, source metadata and exact
+  duplicates are retained for downstream M14 handling. A deterministic
+  round trip of the existing 42-record, seven-source sample verifies the
+  composed bundle produces the original research report. No new provider
+  request, cache mutation, quota, dependency or hosted catalog change.
+  Integration remains subject to exact-head CI and review gates.
 - **Delivered report keys:** `rising_queries` only after 14 fully
   observed, consecutive, source-attested-query daily points in
   the SAME source normalization batch and same market/scope,

@@ -79,6 +79,24 @@ def _checked_signal(raw: Any) -> TrendSignal:
     return signal
 
 
+def compose_research_signals(payloads: list[Any]) -> dict[str, Any]:
+    """Compose strict M14 inputs without rewriting, deduplicating or measuring them."""
+    records: list[Any] = []
+    for payload in payloads:
+        if isinstance(payload, dict) and set(payload) == {"signals"}:
+            payload = payload["signals"]
+        if not isinstance(payload, list) or not payload:
+            raise ValueError("Expected a nonempty list of typed signals")
+        if len(records) + len(payload) > MAX_INPUT_SIGNALS:
+            raise ValueError("Combined source signal count exceeds limit")
+        for row in payload:
+            _checked_signal(row)
+        records.extend(payload)
+    if not records:
+        raise ValueError("No source signals")
+    return {"signals": records}
+
+
 def _identity(s: TrendSignal) -> tuple[Any, ...]:
     """Independent evidence record identity, not a customer/source count."""
     return (
