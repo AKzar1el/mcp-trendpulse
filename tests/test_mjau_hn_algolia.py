@@ -628,3 +628,109 @@ def test_cli_preview_never_fetches_and_invalid_tag_refused():
     ])
     assert bad.exit_code != 0
     assert "invalid" in bad.output.lower()
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_cli_signal_export_feeds_offline_research(tmp_path, monkeypatch, partial):
+    client = Fetcher(payload(story(), total=11 if partial else 1,
+                             pages=2 if partial else 1))
+    discover = hn.discover_hn_discussions
+    store = BudgetCache(tmp_path / "cache")
+    monkeypatch.setattr(hn, "discover_hn_discussions", lambda **kwargs: discover(
+        **kwargs, observed_at=NOW, cache=store, fetcher=client,
+    ))
+    runner = CliRunner()
+    args = ["intelligence", "hn-discussions", "--query", QUERY,
+            "--execute", "--format", "signals-json"]
+    exported = runner.invoke(cli, args)
+    assert exported.exit_code == 0, exported.output
+    data = json.loads(exported.stdout)
+    assert set(data) == {"signals"}
+    assert len(data["signals"]) == 1
+    signal = data["signals"][0]
+    assert signal["source_id"] == SOURCE
+    assert signal["metric_unit"] == "stories" and signal["value"] == 1
+    assert signal["coverage_status"] == "partial"
+    assert signal["provenance"]["is_observed_search_query"] is False
+    assert signal["country"] is None and signal["language"] is None
+    assert "untrusted_SECRET_BODY" not in exported.stdout
+    assert runner.invoke(cli, args).stdout == exported.stdout
+    full = runner.invoke(cli, [*args[:-1], "json"])
+    assert full.exit_code == 0, full.output
+    report = json.loads(full.stdout)
+    assert report["status"] == ("observed_partial" if partial else "observed")
+    assert report["signals"] == data["signals"]
+    evidence = tmp_path / "signals.json"
+    evidence.write_text(exported.stdout, encoding="utf-8")
+    result = runner.invoke(cli, ["intelligence", "research-report", "--input",
+                                str(evidence), "--format", "json"])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert len(report["developer_problem_evidence"]) == 1
+    assert report["developer_problem_evidence"][0]["metric_unit"] == "stories"
+    assert report["observed_query_candidates"] == []
+    assert report["market_demand_score"] is None
+    assert report["search_volume_estimate"] is None
+    assert report["network_performed"] is False
+    assert report["sqlite_or_quotas_modified"] is False
+    assert len(client.calls) == 1
+
+
+def test_cli_export_preserves_exact_hn_sample_scope(tmp_path, monkeypatch):
+    # All four samples have the same term, observed time, date and count.
+    # Their tag, window or page limit must keep them distinct in M14.
+    clients = {
+        10: Fetcher(payload(story(tags=["story", "show_hn"]))),
+        5: Fetcher(payload(story(), cap=5)),
+    }
+    discover = hn.discover_hn_discussions
+    store = BudgetCache(tmp_path / "cache")
+    monkeypatch.setattr(hn, "discover_hn_discussions", lambda **kwargs: discover(
+        **kwargs, observed_at=NOW, cache=store, fetcher=clients[kwargs["limit"]],
+    ))
+    runner = CliRunner()
+    base = ["intelligence", "hn-discussions", "--query", QUERY,
+            "--execute", "--format", "signals-json"]
+    signals = []
+    for options in ([], ["--tag", "show_hn"], ["--days", "7"], ["--limit", "5"]):
+        result = runner.invoke(cli, [*base, *options])
+        assert result.exit_code == 0, result.output
+        signals.extend(json.loads(result.stdout)["signals"])
+        assert runner.invoke(cli, [*base, *options]).stdout == result.stdout
+    assert len(signals) == 4
+    assert len({signal["sampling_scope"] for signal in signals}) == 4
+    evidence = tmp_path / "scopes.json"
+    evidence.write_text(json.dumps({"signals": signals}), encoding="utf-8")
+    result = runner.invoke(cli, ["intelligence", "research-report", "--input",
+                                str(evidence), "--format", "json"])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["deduplicated_source_records"] == 4
+    assert len(report["developer_problem_evidence"]) == 4
+    assert all(not group["source_metric_values_summed"]
+               for group in report["developer_problem_evidence"])
+    assert sum(len(client.calls) for client in clients.values()) == 4
+
+
+@pytest.mark.parametrize("client,status", [
+    (Fetcher(payload()), "no_data"),
+    (Fetcher(status=429), "provider_rate_limited"),
+])
+def test_cli_signal_export_refuses_preview_and_unavailable_data(tmp_path, monkeypatch, client, status):
+    discover = hn.discover_hn_discussions
+    monkeypatch.setattr(hn, "discover_hn_discussions", lambda **kwargs: discover(
+        **kwargs, observed_at=NOW, cache=BudgetCache(tmp_path), fetcher=client,
+    ))
+    runner = CliRunner()
+    args = ["intelligence", "hn-discussions", "--query", QUERY,
+            "--format", "signals-json"]
+    preview = runner.invoke(cli, args)
+    assert preview.exit_code != 0 and not preview.stdout
+    assert "--execute" in preview.stderr
+    comments = runner.invoke(cli, [*args, "--tag", "comment", "--execute"])
+    assert comments.exit_code != 0 and not comments.stdout
+    assert "comment" in comments.stderr.lower()
+    assert not client.calls
+    unavailable = runner.invoke(cli, [*args, "--execute"])
+    assert unavailable.exit_code != 0 and not unavailable.stdout
+    assert status in unavailable.stderr

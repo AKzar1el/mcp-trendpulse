@@ -27,6 +27,21 @@ Explicit one-source-request path (or a validated original cache hit):
 
     uv run --locked mcp-trendpulse-cli intelligence github-problems --query "timeout" --repository microsoft/playwright --days 30 --limit 10 --execute --format json
 
+For offline cross-source research, export only the validated daily issue
+signals instead of the full provider report:
+
+    uv run --locked mcp-trendpulse-cli intelligence github-problems --query "timeout" --repository microsoft/playwright --days 30 --limit 10 --execute --format signals-json > github-signals.json
+    uv run --locked mcp-trendpulse-cli intelligence research-report --input github-signals.json --format text
+
+Use a shell that redirects stdout as UTF-8 without a byte order mark
+(such as Bash or PowerShell 7), and choose a new output file. The export
+retains the original partial coverage, source URL, sampling scope, and
+manual research phrase provenance. It does not expose issue bodies or
+turn sampled issue counts into total demand. Preview, empty results,
+and unavailable providers exit nonzero with no JSON on stdout. Use the
+full `json` format when individual issues and repository bias details
+are needed. The existing cache and request budget are unchanged.
+
 The optional public owner/repo filter is intentionally exposed in the
 output as repository bias. With no filter, GitHub Search's ranking and
 available repository population are still nonrepresentative. The query

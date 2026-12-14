@@ -328,3 +328,67 @@ def test_cli_preview_is_network_free_and_invalid_repo_rejected():
     ])
     assert invalid.exit_code != 0
     assert "invalid" in invalid.output.lower()
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_cli_signal_export_feeds_offline_research(tmp_path, monkeypatch, partial):
+    client = source(monkeypatch, incomplete=partial)
+    discover = gh.discover_github_problems
+    store = core.BudgetCache(tmp_path / "cache")
+    monkeypatch.setattr(gh, "discover_github_problems", lambda **kwargs: discover(
+        **kwargs, observed_at=NOW, cache=store,
+    ))
+    runner = CliRunner()
+    args = ["intelligence", "github-problems", "--query", "timeout",
+            "--repository", "microsoft/playwright", "--execute", "--format", "signals-json"]
+    exported = runner.invoke(cli, args)
+    assert exported.exit_code == 0, exported.output
+    data = json.loads(exported.stdout)
+    assert set(data) == {"signals"}
+    assert len(data["signals"]) == 1
+    signal = data["signals"][0]
+    assert signal["source_id"] == "github_issues"
+    assert signal["metric_unit"] == "issues" and signal["value"] == 1
+    assert signal["coverage_status"] == "partial"
+    assert signal["provenance"]["is_observed_search_query"] is False
+    assert signal["country"] is None and signal["language"] is None
+    assert SECRET not in exported.stdout and "DONT_PERSIST_AUTHOR" not in exported.stdout
+    assert runner.invoke(cli, args).stdout == exported.stdout
+    full = runner.invoke(cli, [*args[:-1], "json"])
+    assert full.exit_code == 0, full.output
+    report = json.loads(full.stdout)
+    assert report["status"] == ("observed_partial" if partial else "observed")
+    assert report["signals"] == data["signals"]
+    evidence = tmp_path / "signals.json"
+    evidence.write_text(exported.stdout, encoding="utf-8")
+    result = runner.invoke(cli, ["intelligence", "research-report", "--input",
+                                str(evidence), "--format", "json"])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert len(report["developer_problem_evidence"]) == 1
+    assert report["developer_problem_evidence"][0]["metric_unit"] == "issues"
+    assert report["observed_query_candidates"] == []
+    assert report["market_demand_score"] is None
+    assert report["search_volume_estimate"] is None
+    assert report["network_performed"] is False
+    assert report["sqlite_or_quotas_modified"] is False
+    assert len(client.calls) == 1
+
+
+@pytest.mark.parametrize("http,expected", [(None, "no_data"), (429, "provider_rate_limited")])
+def test_cli_signal_export_refuses_preview_and_unavailable_data(tmp_path, monkeypatch, http, expected):
+    client = source(monkeypatch, items=[], status=http)
+    discover = gh.discover_github_problems
+    monkeypatch.setattr(gh, "discover_github_problems", lambda **kwargs: discover(
+        **kwargs, observed_at=NOW, cache=core.BudgetCache(tmp_path),
+    ))
+    runner = CliRunner()
+    args = ["intelligence", "github-problems", "--query", "timeout",
+            "--format", "signals-json"]
+    preview = runner.invoke(cli, args)
+    assert preview.exit_code != 0 and not preview.stdout
+    assert "--execute" in preview.stderr
+    assert not client.calls
+    unavailable = runner.invoke(cli, [*args, "--execute"])
+    assert unavailable.exit_code != 0 and not unavailable.stdout
+    assert expected in unavailable.stderr
