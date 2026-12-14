@@ -72,8 +72,8 @@ uv run --extra bigquery --locked mcp-trendpulse-cli bigquery-discover --country 
 uv run --locked mcp-trendpulse-cli intelligence research-report --input bigquery-signals.json --format text
 ```
 
-Continue to offline analysis only if the export succeeds, and use a shell with
-UTF-8 stdout redirection without a byte order mark (such as Bash or PowerShell 7).
+Continue to offline analysis only if the export succeeds. Prefer UTF-8 stdout
+redirection (Bash or PowerShell 7); see [local file encoding support](cross-source-research-report.md#run-with-genuine-previously-verified-source-evidence).
 The export uses the same billing, scan and daily-budget checks as ordinary
 discovery. Preview, unavailable and empty results exit nonzero without a signal
 bundle; rejected rows in a partially observed result remain marked as partial

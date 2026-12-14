@@ -37,8 +37,12 @@ directly (one explicitly opted-in, budgeted RSS request or cache hit):
     uv run --locked mcp-trendpulse-cli intelligence trending-now --geo US --execute --format signals-json > rss-signals.json
     uv run --locked mcp-trendpulse-cli intelligence research-report --input rss-signals.json --format text
 
-Use a shell that redirects stdout as UTF-8 without a byte order mark (such as
-Bash or PowerShell 7). Continue to the second command only if the export succeeds. Empty, planned,
+Prefer UTF-8 stdout redirection (Bash or PowerShell 7). Local intelligence
+JSON readers also accept UTF-8 with a BOM and Windows PowerShell 5.1's
+BOM-marked UTF-16LE redirection. The existing limit applies to the actual
+file bytes, so UTF-16LE files can reach the limit sooner. This does not
+recover characters already corrupted by shell transcoding.
+Continue to the second command only if the export succeeds. Empty, planned,
 unavailable or rate-limited results do not produce an evidence bundle. Partial
 feed coverage remains marked partial in exported signals. These are grouped
 trend labels with approximate traffic buckets, not individually observed
