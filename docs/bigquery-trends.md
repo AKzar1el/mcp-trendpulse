@@ -64,6 +64,25 @@ signals. Their values are **curated ranks from the latest source week**,
 not total query counts, search volume, market share, or all country searches.
 If a country's snapshot is absent, an empty result is **unknown coverage**,
 not zero popularity. Source data can be delayed and country coverage varies.
+To reuse the ranked evidence in offline keyword clustering or the cross-source
+research report, export the same typed signals without the discovery metadata:
+
+```bash
+uv run --extra bigquery --locked mcp-trendpulse-cli bigquery-discover --country GB --kind rising --limit 5 --project-id YOUR_UNBILLED_PROJECT --execute --format signals-json > bigquery-signals.json
+uv run --locked mcp-trendpulse-cli intelligence research-report --input bigquery-signals.json --format text
+```
+
+Continue to offline analysis only if the export succeeds, and use a shell with
+UTF-8 stdout redirection without a byte order mark (such as Bash or PowerShell 7).
+The export uses the same billing, scan and daily-budget checks as ordinary
+discovery. Preview, unavailable and empty results exit nonzero without a signal
+bundle; rejected rows in a partially observed result remain marked as partial
+coverage on the exported records. Rank, source and snapshot provenance are
+retained, including any requested subdivision or US DMA filter in the sampling
+scope, not reinterpreted as search volume or individually observed queries.
+Offline analysis consumes no additional provider quota. Use `--format json`
+for the full original discovery report and rejection diagnostics.
+
 Use a snapshot date that actually exists in the public table's published
 partitions; yesterday is only a default, **not** a freshness guarantee.
 The optional BigQuery SDK's read-only table metadata/partition listing can
