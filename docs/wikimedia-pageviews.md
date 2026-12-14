@@ -20,6 +20,23 @@ To explicitly fetch the selected article (or use a previously verified cache hit
 uv run --locked mcp-trendpulse-cli intelligence wikimedia-pageviews --article "Python (programming language)" --project en.wikipedia.org --days 7 --end-date 2026-11-17 --execute --format json
 ```
 
+To feed the same typed daily observations directly into an offline research
+report, use the `signals-json` format:
+
+```powershell
+uv run --locked mcp-trendpulse-cli intelligence wikimedia-pageviews --article "Python (programming language)" --project en.wikipedia.org --days 7 --end-date 2026-11-17 --execute --format signals-json > wikimedia-signals.json
+uv run --locked mcp-trendpulse-cli intelligence research-report --input wikimedia-signals.json --format text
+```
+
+Use a shell that redirects stdout as UTF-8 without a byte order mark (such as
+Bash or PowerShell 7). The export retains only the original typed daily
+observations, including explicit zero counts, source URLs and provenance.
+Missing dates remain absent rather than becoming zero. A partially covered
+window can export its measured days; retain the full `json` report to inspect
+window completeness, missing dates, quota and source status. A preview, empty
+result or unavailable provider exits nonzero without JSON on stdout. The
+research-report command is offline and does not infer demand or unique readers.
+
 The `--article` argument is an **exact wiki page title**, not a URL, search phrase, pageview redirect, disambiguation label, article search, or unverified topic-to-page mapping. A site does not need to be owned by the user. Specify the language/project explicitly: `en.wikipedia.org` and `sl.wikipedia.org` are distinct data sources. The wiki language is **not** the geographic location of readers. The CLI does not infer readers' countries from the language or site project.
 
 An executed call first performs a read-only MediaWiki Action API `action=query&prop=pageprops&redirects=1` check. Missing pages, disambiguation pages, namespace mismatches, redirects and differing canonical titles are **refused** rather than automatically followed. Supply an existing, canonical, non-ambiguous article title if a title is refused. The validation verifies the page's canonical title and simple disambiguation property; it is not a guarantee that the source article is semantically the exact topic the researcher intended.

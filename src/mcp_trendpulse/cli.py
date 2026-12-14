@@ -1856,8 +1856,9 @@ def intelligence_bing_keywords(term, country, language, kind, start_date, end_da
               help="Last current-period day YYYY-MM-DD, at least two UTC days old.")
 @click.option("--execute", is_flag=True,
               help="Opt in to up to two quota-reserved Wikimedia read-only requests.")
-@click.option("--format", "output_format", type=click.Choice(["text", "json"]),
-              default="text", show_default=True)
+@click.option("--format", "output_format", type=click.Choice(["text", "json", "signals-json"]),
+              default="text", show_default=True,
+              help="signals-json exports typed offline evidence (requires --execute).")
 def intelligence_wikimedia_pageviews(article, project, days, end_date, execute, output_format):
     """M06: daily user pageviews; never site analytics or search volume."""
     from mcp_trendpulse.intelligence_wikimedia import (
@@ -1873,7 +1874,9 @@ def intelligence_wikimedia_pageviews(article, project, days, end_date, execute, 
         raise click.ClickException(
             "Invalid Wikimedia project, exact article title, or comparison period"
         ) from None
-    if output_format == "json":
+    if output_format == "signals-json":
+        _emit_offline_signals(report, "Wikimedia pageview")
+    elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
         click.echo(format_pageviews(report))
