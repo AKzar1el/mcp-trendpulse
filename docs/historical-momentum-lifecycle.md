@@ -150,8 +150,11 @@ observed and aligned**. Conservative heuristic classes include:
   with stable week means, substantial normalized intraweek
   amplitude and ≥0.85 minimum correlation to the four-week
   profile. This is **not** annual/holiday or causal seasonality
-- **`no_activity_observed`:** explicit zeros in all supplied
-  complete comparable windows, not global absence
+- **`no_activity_observed`:** explicit zeros in every supplied
+  comparable period, not global absence. If earlier periods were positive
+  but both latest complete windows contain measured zeros, the report
+  returns `unconfirmed_change` with the earlier activity and recent zero
+  windows explained; it does not assert inactivity across the whole sample.
 - **`unconfirmed_change`** / **`irregular_or_unclassified`:**
   abstain where there are too few repetitions or too much
   volatility to confidently choose a stricter class
