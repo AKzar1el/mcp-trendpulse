@@ -56,6 +56,19 @@ unexpected source payloads fail closed with generic secret-safe errors.
 The pure analysis function does not open files, SQLite connections,
 network services or subprocesses.
 
+For a mixed-source export, select the exact source IDs you want to analyze
+without manually editing the evidence file:
+
+    uv run --locked mcp-trendpulse-cli intelligence lifecycle --input docs/examples/mjau-m13-observed-package-downloads.json --source-id npm_package_downloads --format json
+
+Repeat `--source-id` to include multiple providers. Every input record is
+validated first, including excluded records; missing or misspelled IDs fail
+closed. The file and record limits still apply to the entire input, while the
+16-series limit applies to the selected records. JSON and text output disclose
+the selected sources and how many supplied records were excluded. Without a
+selector, behavior is unchanged. Selection never combines unlike series or
+changes how lifecycle labels are inferred.
+
 A series is only comparable when these values match exactly:
 
 - `source_id` and `source_url`; original `normalized_term`
