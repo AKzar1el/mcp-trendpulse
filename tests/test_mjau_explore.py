@@ -544,6 +544,71 @@ def test_cli_preview_offline_and_source_file_input(tmp_path, monkeypatch, frozen
     assert json.loads(out2.output)["seed"]["origin"] == "source_observed"
 
 
+@pytest.mark.parametrize("source_id", ["google_trending_now_rss", "google_trends_bigquery"])
+def test_cli_preview_from_exported_signal_bundle(tmp_path, monkeypatch, frozen_seed_clock, source_id):
+    from mcp_trendpulse import bigquery_trends, intelligence_rss, providers
+
+    monkeypatch.setattr(providers, "get_provider_set", lambda: (
+        (_ for _ in ()).throw(AssertionError("Preview must be offline"))
+    ))
+    signals = [source_signal(source_id=source_id),
+               source_signal(source_id=source_id, term="Second topic")]
+    if source_id == "google_trending_now_rss":
+        async def collect(geo, *, execute):
+            assert geo == "SI" and execute
+            return {"status": "observed", "trends": [{"signal": s} for s in signals]}
+
+        monkeypatch.setattr(intelligence_rss, "discover_trending_rss", collect)
+        args = ["intelligence", "trending-now", "--geo", "SI"]
+    else:
+        def discover(**kwargs):
+            assert kwargs["country"] == "SI" and kwargs["execute"]
+            return {"status": "observed", "signals": signals}
+
+        monkeypatch.setattr(bigquery_trends, "discover_sandbox_trends", discover)
+        args = ["bigquery-discover", "--country", "SI"]
+    exported = CliRunner().invoke(cli, [*args, "--execute", "--format", "signals-json"])
+    assert exported.exit_code == 0, exported.output
+    path = tmp_path / "signals.json"
+    path.write_text(exported.output, encoding="utf-8")
+    result = CliRunner().invoke(cli, [
+        "intelligence", "explore-evidence", "--source-file", str(path), "--format", "json",
+    ])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    assert report["status"] == "planned"
+    assert report["provider_operations_attempted"] == 0
+    assert report["network_performed"] is False
+    assert report["seed"] == {
+        "term": "Umetna inteligenca", "country": "SI", "origin": "source_observed",
+        "source_id": source_id, "language": None,
+    }
+
+
+@pytest.mark.parametrize("invalid", [
+    {"country": "GB"}, {"coverage_status": "partial"},
+    {"source_url": "https://example.com/"},
+    {"provenance": {"method": "derived", "sampling_basis": "not a source"}},
+    {"observed_at": "2026-10-01T12:00:00Z"},
+    {"observed_at": "2026-11-21T12:00:00Z"},
+    {"source_id": "google_trends_bigquery"},
+])
+def test_exported_seed_bundle_rejects_mixed_or_invalid_evidence(frozen_seed_clock, invalid):
+    bundle = {"signals": [source_signal(), {**source_signal(), **invalid}]}
+    with pytest.raises(ValueError):
+        explore.select_seed(source=bundle)
+
+
+def test_exported_seed_bundle_rejects_unknown_envelope_and_mixed_sources(frozen_seed_clock):
+    for bundle in (
+        {"signals": [source_signal()], "status": "planned"},
+        {"signals": [source_signal(), source_signal(source_id="google_trends_bigquery")]},
+        {"signals": [source_signal()] * 26},
+    ):
+        with pytest.raises(ValueError):
+            explore.select_seed(source=bundle)
+
+
 def test_cli_live_json_excludes_trendspy_stdout_warning(monkeypatch):
     async def fake_discover(seed, *, execute, timeframe):
         assert execute is True

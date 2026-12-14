@@ -58,6 +58,49 @@ def _country(value: Any) -> str:
     return value
 
 
+def _validated_source_seed(signal: TrendSignal, record_id: str, market: str) -> dict[str, str | None]:
+    expected_url = (
+        f"https://trends.google.com/trending/rss?geo={market}"
+        if record_id == RSS_SOURCE else BIGQUERY_SOURCE_URL
+    )
+    now = datetime.now(timezone.utc)
+    if not (
+        record_id in (RSS_SOURCE, BIGQUERY_SOURCE)
+        and signal.source_id == record_id
+        and signal.country == market
+        and signal.coverage_status == "observed"
+        and signal.source_url == expected_url
+        and signal.provenance.method == (
+            "public_rss" if record_id == RSS_SOURCE else "public_dataset"
+        )
+        and signal.metric_type == (
+            "google_trending_traffic_bucket" if record_id == RSS_SOURCE else "google_bigquery_rank"
+        )
+        and signal.observed_at <= now
+        and (now - signal.observed_at).days <= (7 if record_id == RSS_SOURCE else 30)
+    ):
+        raise ValueError("Source contained no valid observed Google Trends seed")
+    return {
+        "term": _term(signal.raw_term), "country": market,
+        "origin": "source_observed", "source_id": record_id,
+        "language": signal.language,
+    }
+
+
+def _select_bundle_seed(items: Any) -> dict[str, str | None]:
+    # Export envelopes have no outer market or coverage metadata. Require
+    # every row to declare the same eligible source and market before selecting.
+    if not isinstance(items, list) or not 1 <= len(items) <= 25:
+        raise ValueError("Observed source has no bounded seed records")
+    first = TrendSignal.model_validate(items[0])
+    market = _country(first.country)
+    record_id = first.source_id
+    seed = _validated_source_seed(first, record_id, market)
+    for raw in items[1:]:
+        _validated_source_seed(TrendSignal.model_validate(raw), record_id, market)
+    return seed
+
+
 def select_seed(
     *, term: str | None = None, country: str | None = None,
     source: Any = None,
@@ -72,6 +115,8 @@ def select_seed(
         }
     if term is not None or country is not None:
         raise ValueError("Source-file seed cannot be combined with manual term or market")
+    if isinstance(source, dict) and set(source) == {"signals"}:
+        return _select_bundle_seed(source["signals"])
     if not isinstance(source, dict) or source.get("status") not in {
         "observed", "observed_partial",
     }:
@@ -91,36 +136,9 @@ def select_seed(
         try:
             raw = item["signal"] if record_id == RSS_SOURCE else item
             signal = TrendSignal.model_validate(raw)
-            expected_url = (
-                f"https://trends.google.com/trending/rss?geo={market}"
-                if record_id == RSS_SOURCE else BIGQUERY_SOURCE_URL
-            )
-            if not (
-                signal.source_id == record_id
-                and signal.country == market
-                and signal.coverage_status == "observed"
-                and signal.source_url == expected_url
-                and signal.provenance.method == (
-                    "public_rss" if record_id == RSS_SOURCE else "public_dataset"
-                )
-                and signal.metric_type == (
-                    "google_trending_traffic_bucket" if record_id == RSS_SOURCE
-                    else "google_bigquery_rank"
-                )
-                and signal.observed_at <= datetime.now(timezone.utc)
-                and (datetime.now(timezone.utc) - signal.observed_at).days <= (
-                    7 if record_id == RSS_SOURCE else 30
-                )
-            ):
-                continue
-            value = _term(signal.raw_term)
+            return _validated_source_seed(signal, record_id, market)
         except (TypeError, KeyError, ValueError, AttributeError):
             continue
-        return {
-            "term": value, "country": market,
-            "origin": "source_observed", "source_id": record_id,
-            "language": signal.language,
-        }
     raise ValueError("Source contained no valid observed Google Trends seed")
 
 
