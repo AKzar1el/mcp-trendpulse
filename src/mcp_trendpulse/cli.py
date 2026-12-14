@@ -1713,7 +1713,9 @@ def intelligence_cluster_keywords(input_file, threshold, output_format):
         if isinstance(payload, dict) and payload.get("mode") == (
             "google_trending_now_public_rss_source_attributed"
         ):
-            signals = [row["signal"] for row in payload["trends"]]
+            from mcp_trendpulse.intelligence_rss import offline_rss_signals
+
+            signals = offline_rss_signals(payload)
         elif isinstance(payload, list):
             signals = payload
         elif isinstance(payload, dict) and set(payload) == {"signals"}:
@@ -1759,7 +1761,7 @@ def intelligence_cluster_keywords(input_file, threshold, output_format):
 def intelligence_trending_now(geo, execute, output_format):
     """Country-scoped public Trending Now RSS using the existing TrendSpy provider."""
     from mcp_trendpulse.intelligence_rss import (
-        discover_trending_rss, format_rss_report,
+        discover_trending_rss, format_rss_report, offline_rss_signals,
     )
 
     try:
@@ -1771,10 +1773,12 @@ def intelligence_trending_now(geo, execute, output_format):
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
     if output_format == "signals-json":
-        signals = [item["signal"] for item in result["trends"]]
-        if result["status"] == "observed_partial":
-            # The bundle omits report metadata, so retain incomplete feed coverage.
-            signals = [{**signal, "coverage_status": "partial"} for signal in signals]
+        try:
+            signals = offline_rss_signals(result) if result["status"] in (
+                "observed", "observed_partial",
+            ) else []
+        except (ValueError, TypeError):
+            raise click.ClickException("Invalid RSS evidence report") from None
         _emit_offline_signals({"status": result["status"], "signals": signals}, "RSS trend")
     elif output_format == "json":
         click.echo(json.dumps(result, ensure_ascii=False, allow_nan=False, sort_keys=True))

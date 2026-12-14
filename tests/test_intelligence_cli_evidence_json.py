@@ -23,7 +23,15 @@ CASES = [
 @pytest.mark.parametrize("command, fixture, key", CASES)
 def test_offline_command_rejects_duplicate_evidence_keys(tmp_path, command, fixture, key):
     if fixture is None:
-        data = {"mode": "google_trending_now_public_rss_source_attributed", "trends": []}
+        from datetime import datetime, timezone
+
+        from mcp_trendpulse.intelligence_rss import _normalize_feed
+
+        # A complete observed RSS report is the valid positive control.
+        data = _normalize_feed(
+            [{"keyword": "AI agents", "volume": "1K+"}], "SI",
+            datetime(2026, 11, 20, tzinfo=timezone.utc),
+        )
     else:
         data = json.loads((EXAMPLES / fixture).read_text(encoding="utf-8"))
     path = tmp_path / "evidence.json"

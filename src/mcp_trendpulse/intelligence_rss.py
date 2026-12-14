@@ -182,6 +182,22 @@ def _read_cached(payload: Any, country: str) -> dict[str, Any] | None:
     }
 
 
+def offline_rss_signals(report: Any) -> list[dict[str, Any]]:
+    """Extract validated evidence without losing report-level feed coverage."""
+    if not isinstance(report, dict) or report.get("status") not in (
+        "observed", "observed_partial",
+    ):
+        raise ValueError("RSS report has no exportable evidence")
+    checked = _read_cached(report, _geo(report.get("country")))
+    if checked is None:
+        raise ValueError("Invalid RSS evidence report")
+    signals = [item["signal"] for item in checked["trends"]]
+    if checked["status"] == "observed_partial":
+        # Typed bundles omit the report envelope; carry incomplete feed coverage.
+        signals = [{**signal, "coverage_status": "partial"} for signal in signals]
+    return signals
+
+
 def _normalize_feed(rows: Any, country: str, observed: datetime) -> dict[str, Any]:
     result = _output_base(country, execute=True)
     result["observed_at"] = observed.isoformat()

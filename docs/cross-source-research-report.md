@@ -45,6 +45,11 @@ trend labels with approximate traffic buckets, not individually observed
 queries or exact search volumes. Use ordinary `--format json` for the full RSS
 report, including related news and collection diagnostics.
 
+`intelligence cluster-keywords --input` also accepts that saved full RSS JSON
+report directly. It validates the report's source and market, preserves partial
+feed coverage exactly as the typed bundle does, and rejects reports without
+observed evidence rather than treating an unavailable feed as an empty result.
+
 The example reuses actual verified public data:
 
 | Primary-source family | Source evidence in example | Metric caveat |
