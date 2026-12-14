@@ -403,7 +403,7 @@ def _analyze(key: tuple[str, ...], signals: list[TrendSignal]) -> dict[str, Any]
     }
     if grain not in _ALLOWED_GRANULARITIES:
         report.update(status="unsupported_granularity", reason=(
-            "Point-in-time records cannot form complete aligned "
+            "Point-in-time or selected-period aggregate records cannot form complete aligned "
             "daily, weekly or monthly lifecycle windows."
         ))
         return report

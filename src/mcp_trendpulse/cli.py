@@ -1850,19 +1850,16 @@ def intelligence_explore_evidence(term, country, source_file, timeframe, execute
               help="Explicit opt-in to one authenticated, capped Bing REST/JSON request.")
 @click.option("--format", "output_format", type=click.Choice(["json", "text", "signals-json"]),
               default="text", show_default=True,
-              help="signals-json exports typed weekly stats (requires --execute).")
+              help="signals-json exports typed weekly or related-window evidence (requires --execute).")
 def intelligence_bing_keywords(term, country, language, kind, start_date, end_date,
                                limit, execute, output_format):
     """M05: market-wide Bing keyword impressions, never website performance."""
     from mcp_trendpulse.intelligence_bing_keywords import (
-        discover_bing_keyword, format_bing_report,
+        discover_bing_keyword, export_related_signals, format_bing_report,
     )
 
-    if output_format == "signals-json":
-        if not execute:
-            raise click.ClickException("signals-json requires --execute; preview contains no evidence")
-        if kind != "stats":
-            raise click.ClickException("signals-json supports weekly stats only; related results are window aggregates")
+    if output_format == "signals-json" and not execute:
+        raise click.ClickException("signals-json requires --execute; preview contains no evidence")
 
     try:
         result = discover_bing_keyword(
@@ -1876,12 +1873,17 @@ def intelligence_bing_keywords(term, country, language, kind, start_date, end_da
             "Invalid Bing keyword query, market, language or date window"
         ) from None
     if output_format == "signals-json":
+        if kind == "related" and result["status"] in {"observed", "observed_partial"}:
+            try:
+                result = {**result, "signals": export_related_signals(result)}
+            except (ValueError, TypeError, KeyError):
+                raise click.ClickException("Invalid Bing related-keyword evidence; no bundle exported") from None
         if result["status"] == "observed_partial":
             # The bundle omits report metadata, so keep incomplete source coverage visible.
             result = {**result, "signals": [
                 {**signal, "coverage_status": "partial"} for signal in result["signals"]
             ]}
-        _emit_offline_signals(result, "Bing weekly keyword")
+        _emit_offline_signals(result, "Bing keyword")
     elif output_format == "json":
         click.echo(json.dumps(result, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
