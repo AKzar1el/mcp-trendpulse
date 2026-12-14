@@ -1682,7 +1682,7 @@ def intelligence_phrase_hypotheses(input_file, output_format):
 @intelligence.command("cluster-keywords")
 @click.option("--input", "input_file", type=click.Path(
     exists=True, dir_okay=False, path_type=Path), required=True,
-    help="Local JSON with signal list or M01 RSS result; strictly offline.")
+    help="Local JSON with signal list, signals-json bundle or M01 RSS result; strictly offline.")
 @click.option("--threshold", type=click.FloatRange(90, 100),
               default=95.0, show_default=True)
 @click.option("--format", "output_format", type=click.Choice(["text", "json"]),
@@ -1701,8 +1701,10 @@ def intelligence_cluster_keywords(input_file, threshold, output_format):
             signals = [row["signal"] for row in payload["trends"]]
         elif isinstance(payload, list):
             signals = payload
+        elif isinstance(payload, dict) and set(payload) == {"signals"}:
+            signals = payload["signals"]
         else:
-            raise ValueError("Expected a list of TrendSignals or M01 RSS result")
+            raise ValueError("Expected a list of TrendSignals, signals-json bundle or M01 RSS result")
         report = cluster_keyword_signals(signals, similarity_threshold=threshold)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError,
             json.JSONDecodeError) as exc:
@@ -1710,7 +1712,7 @@ def intelligence_cluster_keywords(input_file, threshold, output_format):
         raise click.ClickException(
             "Keyword clustering input is invalid, unsupported or too large"
             if not isinstance(exc, ValueError) or "Expected a list" not in str(exc)
-            else "Expected a list of TrendSignals or M01 RSS result"
+            else "Expected a list of TrendSignals, signals-json bundle or M01 RSS result"
         ) from None
 
     if output_format == "json":

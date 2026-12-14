@@ -622,6 +622,18 @@ def test_cli_signal_export_feeds_offline_research(tmp_path, monkeypatch, count):
     assert report["market_demand_score"] is None
     assert report["search_volume_estimate"] is None
     assert report["observed_query_candidates"] == []
+    clustered = runner.invoke(cli, ["intelligence", "cluster-keywords", "--input",
+                                   str(evidence), "--format", "json"])
+    assert clustered.exit_code == 0, clustered.output
+    clusters = json.loads(clustered.stdout)
+    assert clusters["input_records"] == count
+    assert clusters["network_performed"] is False
+    assert clusters["metrics_aggregated"] is False
+    assert clusters["cluster_count"] == 1
+    group = clusters["clusters"][0]
+    assert group["country"] is None and group["language"] == "en"
+    assert sorted(member["value"] for member in group["members"]) == list(range(100, 100 + count))
+    assert {member["source_id"] for member in group["members"]} == {"wikimedia_pageviews"}
     assert len(client.calls) == 2
 
 
