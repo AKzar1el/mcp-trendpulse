@@ -299,6 +299,18 @@ weekly observations. Empty provider rows are unknown/no_data rather
 than fabricated zero impressions or buyer demand. See
 docs/bing-keyword-research.md and tests/test_mjau_bing_keywords.py.
 
+**2026-12-14 follow-up (pending integration):** Opt-in related-keyword
+`signals-json` exports preserve the inclusive selected-period aggregate,
+seed, exact/broad distinction, source endpoint, market and coverage;
+existing weekly and full JSON outputs are unchanged. M13 abstains from
+aggregate lifecycle inference and M14 does not claim observed/rising queries.
+Local verification: 345 focused tests, Ruff and diff check passed. A single
+bounded configured-provider export for `crochet patterns` (US/en-US,
+2026-10-20 through 2026-11-19, limit 3) emitted six partial signals and six
+offline research groups, zero rising queries and zero additional offline
+provider operations; the collection's cache/network distinction was not
+captured. No quota, credential, release or source-access rules changed.
+
 **Independent real-source acceptance:** A deliberately non-site-related
 keyword, **crochet patterns**, US/en-US, was queried against the
 operator's official REST/JSON GetKeywordStats: **HTTP 200**, 24 sourced
