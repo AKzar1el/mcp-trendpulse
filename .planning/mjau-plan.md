@@ -859,6 +859,11 @@ separately on the exact pushed M11 code commit.
   original PR #328 and draft PRs #370-373 untouched.
 
 #### [x] M14 - Cross-source evidence, recommendations and final CLI/MCP output
+- **Text report refinement (2026-12-14):** expose market/language scope,
+  supplied period-start bounds, and non-observed coverage per displayed
+  source group; include market/language on rising-query windows and count
+  the actual eight-group text preview. This is a presentation-only offline
+  change; no new provider calls, evidence schema, or cross-source ranking.
 - **OFFLINE IMPLEMENTATION VERIFIED 2026-11-21.**
   New `src/mcp_trendpulse/intelligence_research.py` accepts at
   most 120 fully validated original M00 typed `TrendSignal` records

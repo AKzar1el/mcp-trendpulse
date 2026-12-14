@@ -31,6 +31,14 @@ Full structured report with every source's metrics and first/last periods:
 
     uv run --locked mcp-trendpulse-cli intelligence research-report --input docs/examples/mjau-m14-real-multisource-signals.json --format json
 
+The text report shows each displayed group's country, language, first and last
+supplied period **start** dates, and whether it contains non-observed rows.
+Unspecified country or language is not a global market. "All supplied rows
+observed" describes the provided sample, not complete source coverage or
+continuous history. Rising-query windows also identify their country and
+language. Each text section displays at most eight source groups; use JSON
+for the wider bounded preview and individual source records.
+
 For fresh country-scoped Google Trending Now evidence, export a typed bundle
 directly (one explicitly opted-in, budgeted RSS request or cache hit):
 
