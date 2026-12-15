@@ -646,3 +646,84 @@ def test_cli_refuses_bad_source_and_double_seed(tmp_path):
         "--term", "ignore me", "--country", "SI",
     ])
     assert conflict.exit_code != 0
+
+
+@pytest.mark.parametrize("partial,related_unavailable", [(False, False), (True, False), (False, True)])
+def test_cli_interest_export_reuses_typed_points_offline(tmp_path, monkeypatch, partial, related_unavailable):
+    provider = Provider(related=RuntimeError("unavailable") if related_unavailable else None)
+    provider.interest[0]["value"] = 0
+    if partial:
+        provider.interest.append({"date": "2026-11-20", "value": 101, "keyword": "Umetna inteligenca"})
+    original = explore.discover_explore
+
+    async def discover(seed, *, execute, timeframe):
+        print("Provider diagnostic, not JSON")
+        return await original(seed, execute=execute, timeframe=timeframe,
+                              provider=provider, cache=BudgetCache(tmp_path), observed_at=NOW)
+
+    monkeypatch.setattr(explore, "discover_explore", discover)
+    runner = CliRunner()
+    args = ["intelligence", "explore-evidence", "--term", "Umetna inteligenca",
+            "--country", "SI", "--execute", "--format", "signals-json"]
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    bundle = json.loads(result.stdout)
+    assert set(bundle) == {"signals"}
+    signals = [TrendSignal.model_validate(row) for row in bundle["signals"]]
+    assert [row.value for row in signals] == [0, 57, 71]
+    assert all(row.metric_type == "google_trends_normalized_interest" for row in signals)
+    assert all(row.coverage_status == ("partial" if partial else "observed") for row in signals)
+    assert all(row.country == "SI" and row.language is None for row in signals)
+    assert all(not row.provenance.is_observed_search_query for row in signals)
+    assert all(row.provenance.method == "community_provider" for row in signals)
+    assert [row.period.start_date.isoformat() for row in signals] == ["2026-11-17", "2026-11-18", "2026-11-19"]
+    assert len(provider.calls) == 2
+    # A cached interest result exports identically without a new interest request.
+    if not related_unavailable:
+        again = runner.invoke(cli, args)
+        assert again.exit_code == 0, again.output
+        assert json.loads(again.stdout) == bundle
+        assert len(provider.calls) == 2
+
+    path = tmp_path / "explore-signals.json"
+    path.write_text(result.stdout, encoding="utf-8")
+    research = runner.invoke(cli, ["intelligence", "research-report", "--input", str(path), "--format", "json"])
+    assert research.exit_code == 0, research.output
+    report = json.loads(research.stdout)
+    assert report["input_signal_records"] == 3
+    assert report["source_provider_operations"] == 0
+    assert report["search_volume_estimate"] is None
+    assert report["market_demand_score"] is None
+    group = report["country_language_interest"][0]
+    assert group["source_id"] == "google_trends_explore"
+    assert group["source_coverage_partial_or_unavailable"] is partial
+    assert len(provider.calls) == 2
+
+
+@pytest.mark.parametrize("interest", [[], [{"date": "invalid", "value": 45}], RuntimeError("unavailable")])
+def test_cli_interest_export_refuses_nonobservations(tmp_path, monkeypatch, interest):
+    provider = Provider(interest=interest)
+    original = explore.discover_explore
+
+    async def discover(seed, *, execute, timeframe):
+        return await original(seed, execute=execute, timeframe=timeframe,
+                              provider=provider, cache=BudgetCache(tmp_path), observed_at=NOW)
+
+    monkeypatch.setattr(explore, "discover_explore", discover)
+    result = CliRunner().invoke(cli, ["intelligence", "explore-evidence", "--term", "Umetna inteligenca",
+                                    "--country", "SI", "--execute", "--format", "signals-json"])
+    assert result.exit_code == 1, result.output
+    assert not result.stdout
+    assert "No exportable Explore interest evidence" in result.stderr
+
+
+def test_cli_interest_export_preview_does_not_discover(monkeypatch):
+    async def unexpected(*args, **kwargs):
+        raise AssertionError("Export without execute must not open the provider or cache")
+
+    monkeypatch.setattr(explore, "discover_explore", unexpected)
+    result = CliRunner().invoke(cli, ["intelligence", "explore-evidence", "--term", "AI agents",
+                                    "--country", "SI", "--format", "signals-json"])
+    assert result.exit_code == 1, result.output
+    assert not result.stdout
+    assert "requires --execute" in result.stderr

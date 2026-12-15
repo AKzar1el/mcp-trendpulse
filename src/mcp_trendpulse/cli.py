@@ -1794,21 +1794,24 @@ def intelligence_trending_now(geo, execute, output_format):
               default="today 3-m", show_default=True)
 @click.option("--execute", is_flag=True,
               help="Opt in to up to two existing paced Google Trends provider operations.")
-@click.option("--format", "output_format", type=click.Choice(["text", "json"]),
-              default="text", show_default=True)
+@click.option("--format", "output_format", type=click.Choice(["text", "json", "signals-json"]),
+              default="text", show_default=True,
+              help="signals-json exports typed normalized interest points (requires --execute).")
 def intelligence_explore_evidence(term, country, source_file, timeframe, execute, output_format):
     """M04: related searches and normalized interest without exact search volume."""
     from mcp_trendpulse.intelligence_explore import (
         discover_explore, format_explore_report, select_seed,
     )
 
+    if output_format == "signals-json" and not execute:
+        raise click.ClickException("signals-json requires --execute; preview contains no evidence")
     try:
         if source_file is not None:
             source_data = _load_bounded_intelligence_file(source_file, 128 * 1024, "Source input too large")
             seed = select_seed(term=term, country=country, source=source_data)
         else:
             seed = select_seed(term=term, country=country)
-        if execute and output_format == "json":
+        if execute and output_format in ("json", "signals-json"):
             # TrendSpy prints 429 warnings to stdout. Keep machine-readable
             # evidence valid JSON without changing the provider or its quota.
             with redirect_stdout(io.StringIO()):
@@ -1823,7 +1826,14 @@ def intelligence_explore_evidence(term, country, source_file, timeframe, execute
         raise click.ClickException(
             "Invalid source/term/market for bounded Google Trends Explore"
         ) from None
-    if output_format == "json":
+    if output_format == "signals-json":
+        interest = report["interest"]
+        signals = interest["signals"]
+        if interest["status"] == "observed_partial":
+            # Exported points no longer carry the report's omission metadata.
+            signals = [{**signal, "coverage_status": "partial"} for signal in signals]
+        _emit_offline_signals({"status": interest["status"], "signals": signals}, "Explore interest")
+    elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
         click.echo(format_explore_report(report))
