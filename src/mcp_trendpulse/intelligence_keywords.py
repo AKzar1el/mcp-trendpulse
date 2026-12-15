@@ -6,7 +6,7 @@ matches are semantically equivalent or have shared search volumes.
 from __future__ import annotations
 
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from time import perf_counter
 from typing import Any
@@ -221,6 +221,34 @@ def cluster_keyword_signals(
         ),
         "clusters": clusters,
     }
+
+
+def format_keyword_clusters(report: dict[str, Any]) -> str:
+    """Preview record coverage without combining source measurements."""
+    lines = [
+        f"Offline lexical keyword clusters: {report['cluster_count']} "
+        f"from {report['input_records']} sourced records",
+        "No network; no semantic-equivalence or search-volume aggregation.",
+        "Counts describe input records, not unique searches, people or demand.",
+        report["scope_note"],
+        "Evidence per cluster: source | metric | unit | coverage: input record count.",
+    ]
+    for group in report["clusters"]:
+        members = group["members"]
+        record_label = "record" if len(members) == 1 else "records"
+        lines.append(
+            f"- {group['representative']} [{group['country'] or 'unknown'}/"
+            f"{group['language'] or 'unknown language'}] ({len(members)} input {record_label})"
+        )
+        counts = Counter(
+            (member["source_id"], member["metric_type"], member["metric_unit"], member["coverage_status"])
+            for member in members
+        )
+        for (source, metric, unit, coverage), count in sorted(counts.items()):
+            lines.append(f"  {source} | {metric} | {unit} | {coverage}: {count} "
+                         f"{'record' if count == 1 else 'records'}")
+    lines.append("Use --format json for original source links, terms and individual measurements.")
+    return "\n".join(lines)
 
 
 def benchmark_clustering(*, count: int = MAX_KEYWORD_SIGNALS) -> dict[str, float | int]:

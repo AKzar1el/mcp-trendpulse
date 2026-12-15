@@ -1715,7 +1715,7 @@ def intelligence_phrase_hypotheses(input_file, output_format):
               default="text", show_default=True)
 def intelligence_cluster_keywords(input_file, threshold, output_format):
     """Lexically cluster up to 200 existing sourced keyword signals offline."""
-    from mcp_trendpulse.intelligence_keywords import cluster_keyword_signals
+    from mcp_trendpulse.intelligence_keywords import cluster_keyword_signals, format_keyword_clusters
 
     try:
         payload = _load_bounded_intelligence_file(
@@ -1744,18 +1744,7 @@ def intelligence_cluster_keywords(input_file, threshold, output_format):
     if output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
-        click.echo(
-            f"Offline lexical keyword clusters: {report['cluster_count']} "
-            f"from {report['input_records']} sourced records"
-        )
-        click.echo("No network; no semantic-equivalence or search-volume aggregation.")
-        for group in report["clusters"]:
-            click.echo(
-                f"- {group['representative']} "
-                f"[{group['country'] or 'unknown'}/"
-                f"{group['language'] or 'unknown language'}] "
-                f"({len(group['members'])} source terms)"
-            )
+        click.echo(format_keyword_clusters(report))
 
 
 @intelligence.command("trending-now")

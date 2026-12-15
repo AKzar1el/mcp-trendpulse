@@ -549,6 +549,9 @@ For a saved bundle, use `intelligence research-report --input FILE`
 `intelligence lifecycle --input FILE` (1-500; comparable dated history only).
 Each accepts a bounded file of at most 128 KiB. These are offline analysis
 paths, not new provider calls or forecasts; source metrics must stay separate.
+The keyword cluster text preview counts input records separately by source,
+metric, unit and coverage status; use `--format json` for the individual
+measurements, terms and source references. Record counts are not search volumes.
 See the [cross-source report](docs/cross-source-research-report.md) and
 [historical lifecycle](docs/historical-momentum-lifecycle.md) for interpretation
 and coverage limits. This documents the source checkout, not a new PyPI release.
