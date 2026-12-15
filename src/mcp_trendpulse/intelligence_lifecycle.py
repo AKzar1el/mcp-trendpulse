@@ -32,6 +32,10 @@ _UNSUPPORTED_VALUES = frozenset({
 _ALLOWED_STATUSES = frozenset({"observed", "partial"})
 
 
+class SourceSelectionError(ValueError):
+    """An exact requested source is not present in the validated input."""
+
+
 def _series_key(signal: TrendSignal) -> tuple[str, ...]:
     """Prevent unlike series/source scopes from sharing a denominator."""
     return (
@@ -594,7 +598,9 @@ def _analyze(key: tuple[str, ...], signals: list[TrendSignal]) -> dict[str, Any]
     return report
 
 
-def analyze_lifecycle(payload: Any) -> dict[str, Any]:
+def analyze_lifecycle(
+    payload: Any, *, source_ids: tuple[str, ...] = (),
+) -> dict[str, Any]:
     """Consume supplied M00 typed signals; no filesystem/network side effects."""
     if isinstance(payload, list):
         incoming = payload
@@ -604,7 +610,7 @@ def analyze_lifecycle(payload: Any) -> dict[str, Any]:
         raise ValueError("Expected an array of typed signals or {'signals': [...]}")
     if not isinstance(incoming, list) or not 1 <= len(incoming) <= MAX_SIGNALS:
         raise ValueError("Expected 1–500 sourced observations")
-    grouped: dict[tuple[str, ...], list[TrendSignal]] = defaultdict(list)
+    validated: list[TrendSignal] = []
     for obj in incoming:
         try:
             signal = TrendSignal.model_validate(obj)
@@ -612,6 +618,21 @@ def analyze_lifecycle(payload: Any) -> dict[str, Any]:
             raise ValueError("Input contains an invalid typed source signal") from exc
         if len(signal.raw_term) > 180 or len(signal.normalized_term) > 180:
             raise ValueError("Invalid source term length")
+        validated.append(signal)
+    selection: dict[str, Any] = {}
+    if source_ids:
+        selected = set(source_ids)
+        if not selected <= {signal.source_id for signal in validated}:
+            raise SourceSelectionError("Requested source IDs not present in validated input")
+        # Validate all supplied rows before excluding any; apply the series cap to selected history.
+        validated = [signal for signal in validated if signal.source_id in selected]
+        selection["input_selection"] = {
+            "source_ids": sorted(selected),
+            "supplied_signal_records": len(incoming),
+            "excluded_signal_records": len(incoming) - len(validated),
+        }
+    grouped: dict[tuple[str, ...], list[TrendSignal]] = defaultdict(list)
+    for signal in validated:
         grouped[_series_key(signal)].append(signal)
     if len(grouped) > MAX_SERIES:
         raise ValueError("Too many source/term/metric/scope groups in one offline file")
@@ -629,7 +650,8 @@ def analyze_lifecycle(payload: Any) -> dict[str, Any]:
         "dependencies_added": False,
         "forecast_generated": False,
         "cross_source_metric_comparison_performed": False,
-        "input_records": len(incoming),
+        "input_records": len(validated),
+        **selection,
         "source_series": len(result),
         "series": result,
         "classification_note": (
@@ -658,6 +680,12 @@ def format_lifecycle_report(report: dict[str, Any]) -> str:
         f"Sources: {report['source_series']} | observations: {report['input_records']}",
         "No network or quota changes; labels are observational heuristics.",
     ]
+    if selection := report.get("input_selection"):
+        lines.insert(2, (
+            f"Selected sources: {', '.join(selection['source_ids'])} "
+            f"({selection['excluded_signal_records']} of {selection['supplied_signal_records']} "
+            "supplied records excluded)"
+        ))
     for group in report["series"]:
         lines.append(
             f"- {group['normalized_term']} [{group['source_id']}:"

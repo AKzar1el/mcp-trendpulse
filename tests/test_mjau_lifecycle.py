@@ -614,6 +614,61 @@ def test_more_than_16_distinct_source_series_refused():
         analyze_lifecycle(rows)
 
 
+def test_select_exact_sources_before_series_cap_without_changing_history():
+    npm_rows = history([10] * 7 + [20] * 7)
+    other_rows = [point(10, term=f"article-{idx}", metric="wikimedia_pageviews")
+                  for idx in range(17)]
+    report = analyze_lifecycle({"signals": other_rows + npm_rows},
+                               source_ids=("npm_package_downloads",))
+    assert report["series"] == analyze_lifecycle(npm_rows)["series"]
+    assert report["input_records"] == 14
+    assert report["input_selection"] == {
+        "source_ids": ["npm_package_downloads"],
+        "supplied_signal_records": 31,
+        "excluded_signal_records": 17,
+    }
+    assert report["network_performed"] is False
+    assert report["provider_operations"] == 0
+    assert report["sqlite_or_quota_modified"] is False
+    assert "17 of 31 supplied records excluded" in format_lifecycle_report(report)
+    with pytest.raises(ValueError, match="Too many source"):
+        analyze_lifecycle(other_rows, source_ids=("wikimedia_pageviews",))
+
+
+def test_source_selection_validates_all_rows_and_rejects_missing_ids():
+    rows = history([10] * 14)
+    with pytest.raises(ValueError, match="invalid typed source signal"):
+        analyze_lifecycle(rows + [{"source_id": "wikimedia_pageviews"}],
+                          source_ids=("npm_package_downloads",))
+    with pytest.raises(ValueError, match="Requested source IDs not present") as error:
+        analyze_lifecycle(rows, source_ids=("npm_package_downloads", "PRIVATE"))
+    assert "PRIVATE" not in str(error.value)
+    with pytest.raises(ValueError, match="Expected 1"):
+        analyze_lifecycle(rows * 40, source_ids=("npm_package_downloads",))
+
+
+def test_cli_source_selection_is_repeatable_exact_and_reported(tmp_path):
+    path = tmp_path / "mixed.json"
+    rows = history([10] * 14) + [point(20, metric="pypi_package_downloads", term="pydantic")]
+    path.write_text(json.dumps({"signals": rows}), encoding="utf-8")
+    args = ["intelligence", "lifecycle", "--input", str(path), "--format", "json"]
+    runner = CliRunner()
+    selected = runner.invoke(cli, args + ["--source-id", "pypi_package_downloads",
+                                         "--source-id", "npm_package_downloads",
+                                         "--source-id", "pypi_package_downloads"])
+    assert selected.exit_code == 0, selected.output
+    report = json.loads(selected.output)
+    assert report["input_selection"] == {
+        "source_ids": ["npm_package_downloads", "pypi_package_downloads"],
+        "supplied_signal_records": 15,
+        "excluded_signal_records": 0,
+    }
+    assert report["source_series"] == 2
+    bad = runner.invoke(cli, args + ["--source-id", "npm"])
+    assert bad.exit_code != 0
+    assert "Requested source IDs not present" in bad.output
+
+
 def test_no_network_or_sqlite_side_effect_from_analysis(monkeypatch):
     import requests
     import sqlite3

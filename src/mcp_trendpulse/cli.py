@@ -2126,19 +2126,23 @@ def intelligence_stackexchange_questions(tag, term, days, limit, execute, output
 @click.option("--input", "input_file", required=True, type=click.Path(
     exists=True, dir_okay=False, path_type=Path),
     help="Local JSON containing 1-500 strictly typed M00 historical signals.")
+@click.option("--source-id", "source_ids", multiple=True,
+              help="Select exact source IDs present in the input; repeat for multiple sources.")
 @click.option("--format", "output_format", default="text", show_default=True,
               type=click.Choice(["text", "json"]))
-def intelligence_lifecycle(input_file, output_format):
+def intelligence_lifecycle(input_file, source_ids, output_format):
     """M13: offline aligned-source history, conservative lifecycle heuristics."""
     from mcp_trendpulse.intelligence_lifecycle import (
-        MAX_INPUT_BYTES, analyze_lifecycle, format_lifecycle_report,
+        MAX_INPUT_BYTES, SourceSelectionError, analyze_lifecycle, format_lifecycle_report,
     )
 
     try:
         payload = _load_bounded_intelligence_file(
             input_file, MAX_INPUT_BYTES, "Input exceeds bounded file size",
         )
-        report = analyze_lifecycle(payload)
+        report = analyze_lifecycle(payload, source_ids=source_ids)
+    except SourceSelectionError:
+        raise click.ClickException("Requested source IDs not present in validated input") from None
     except (OSError, UnicodeError, ValueError, KeyError, TypeError,
             json.JSONDecodeError):
         raise click.ClickException(
