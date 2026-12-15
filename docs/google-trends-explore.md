@@ -39,11 +39,14 @@ When Explore returns usable interest points, export the existing typed
 observations directly for the offline M14 research report:
 
 ```powershell
-uv run --locked mcp-trendpulse-cli intelligence explore-evidence --term "AI agents" --country SI --execute --format signals-json > explore-signals.json
+uv run --locked mcp-trendpulse-cli intelligence explore-evidence --term "AI agents" --country SI --execute --format signals-json --output-file explore-signals.json
 uv run --locked mcp-trendpulse-cli intelligence research-report --input explore-signals.json --format json
 ```
 
-Use UTF-8 stdout redirection (Bash or PowerShell 7); see
+The optional `--output-file` saves successful typed evidence as a new BOM-free
+UTF-8 file. Existing destinations and missing parent directories are refused
+before provider operations; unavailable interest creates no output file.
+Without this flag, stdout behavior is unchanged. For redirection, see
 [offline file encoding support](cross-source-research-report.md#run-with-genuine-previously-verified-source-evidence).
 The export contains only normalized interest points, not top/rising related
 query rows. Dates, source, market, normalization scope and explicit index zeros

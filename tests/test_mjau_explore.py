@@ -621,7 +621,12 @@ def test_cli_interest_export_reuses_typed_points_offline(tmp_path, monkeypatch, 
         assert len(provider.calls) == 2
 
     path = tmp_path / "explore-signals.json"
-    path.write_text(result.stdout, encoding="utf-8")
+    saved = runner.invoke(cli, [*args, "--output-file", str(path)])
+    assert saved.exit_code == 0, saved.output
+    assert not saved.stdout
+    assert json.loads(path.read_bytes().decode("utf-8")) == bundle
+    assert "Explore interest" in saved.stderr
+    assert len(provider.calls) == 2
     research = runner.invoke(cli, ["intelligence", "research-report", "--input", str(path), "--format", "json"])
     assert research.exit_code == 0, research.output
     report = json.loads(research.stdout)
@@ -645,11 +650,14 @@ def test_cli_interest_export_refuses_nonobservations(tmp_path, monkeypatch, inte
                               provider=provider, cache=BudgetCache(tmp_path), observed_at=NOW)
 
     monkeypatch.setattr(explore, "discover_explore", discover)
+    path = tmp_path / "no-evidence.json"
     result = CliRunner().invoke(cli, ["intelligence", "explore-evidence", "--term", "Umetna inteligenca",
-                                    "--country", "SI", "--execute", "--format", "signals-json"])
+                                    "--country", "SI", "--execute", "--format", "signals-json",
+                                    "--output-file", str(path)])
     assert result.exit_code == 1, result.output
     assert not result.stdout
     assert "No exportable Explore interest evidence" in result.stderr
+    assert not path.exists()
 
 
 def test_cli_interest_export_preview_does_not_discover(monkeypatch):
@@ -662,3 +670,28 @@ def test_cli_interest_export_preview_does_not_discover(monkeypatch):
     assert result.exit_code == 1, result.output
     assert not result.stdout
     assert "requires --execute" in result.stderr
+
+
+@pytest.mark.parametrize("destination", ["existing", "missing-parent", "wrong-format", "preview"])
+def test_cli_interest_file_preflight_does_not_discover(tmp_path, monkeypatch, destination):
+    async def unexpected(*args, **kwargs):
+        raise AssertionError("Invalid export destination must not consume provider operations")
+
+    monkeypatch.setattr(explore, "discover_explore", unexpected)
+    path = tmp_path / "existing.json"
+    path.write_bytes(b"previous capture")
+    target = tmp_path / "missing" / "new.json" if destination == "missing-parent" else path
+    if destination in ("wrong-format", "preview"):
+        target = tmp_path / "new.json"
+    args = ["intelligence", "explore-evidence", "--term", "AI agents", "--country", "SI",
+            "--format", "json" if destination == "wrong-format" else "signals-json",
+            "--output-file", str(target)]
+    if destination != "preview":
+        args.append("--execute")
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 1, result.output
+    assert not result.stdout
+    assert path.read_bytes() == b"previous capture"
+    if target != path:
+        assert not target.exists()
+    assert isinstance(result.exception, SystemExit)
