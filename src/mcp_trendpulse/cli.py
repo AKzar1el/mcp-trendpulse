@@ -1636,6 +1636,14 @@ def print_articles(articles, *, export_dir=None):
 @cli.group(
     "intelligence",
     help="Opt-in free-only public intelligence. No paid providers or background polling.",
+    epilog=(
+        "Offline evidence workflow: use a supported source command with --execute "
+        "and --format signals-json to save typed observations. After a successful "
+        "export, run research-report --input FILE for source-attributed evidence "
+        "with no provider calls. Use cluster-keywords for lexical grouping or "
+        "lifecycle for comparable dated history. See the README for source choices "
+        "and input limits."
+    ),
 )
 def intelligence():
     """Bounded public-source discovery and offline opportunity research."""
