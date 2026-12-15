@@ -12,7 +12,18 @@ For inspectable provenance and full results:
 
     uv run --locked mcp-trendpulse-cli intelligence phrase-hypotheses --input docs/examples/mjau-m12-evidence.json --format json
 
-The input is local JSON, at most 128 KiB, containing a list of at most 80 evidence objects, or an object with exactly one key, `evidence`, whose value is such a list. The CLI never opens the SQLite quota database, refreshes an upstream source, guesses credentials, fetches public titles or accesses the Internet.
+Run directly on a saved typed source export (`--format signals-json`), without
+manually wrapping each signal. For example, reuse the existing seven-source
+fixture offline:
+
+    uv run --locked mcp-trendpulse-cli intelligence phrase-hypotheses --input docs/examples/mjau-m14-real-multisource-signals.json --format json
+
+The exact `{"signals":[...]}` envelope accepts only complete typed signals;
+the same 80-record and 128 KiB limits and per-signal validation apply. Larger
+research-report bundles must be narrowed before using M12. Mixed titles and
+manual notes continue to use the evidence-list format below.
+
+For mixed evidence, use a local JSON list of at most 80 evidence objects, or an object with exactly one key, `evidence`, whose value is such a list. The same 128 KiB limit applies. The CLI never opens the SQLite quota database, refreshes an upstream source, guesses credentials, fetches public titles or accesses the Internet.
 
 There are three accepted evidence kinds:
 

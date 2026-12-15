@@ -473,17 +473,23 @@ def _families(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def extract_phrase_hypotheses(payload: Any) -> dict[str, Any]:
     """No disk/network/provider access. Exact source references are preserved."""
+    signals_only = False
     if isinstance(payload, list):
         raw = payload
     elif isinstance(payload, dict) and set(payload) == {"evidence"}:
         raw = payload["evidence"]
+    elif isinstance(payload, dict) and set(payload) == {"signals"}:
+        raw = payload["signals"]
+        signals_only = True
     else:
-        raise ValueError("Expected evidence list or object with only evidence")
+        raise ValueError("Expected evidence list or object with only evidence or signals")
     if not isinstance(raw, list) or len(raw) > MAX_INPUT_RECORDS:
         raise ValueError("M12 expects at most 80 evidence records")
     if not raw:
         raise ValueError("At least one source signal, public title or note is required")
 
+    if signals_only:
+        raw = [{"kind": "signal", "signal": item} for item in raw]
     entries = [_evidence(item) for item in raw]
     normalized_entries = sorted(
         entries,
