@@ -1805,7 +1805,9 @@ def intelligence_trending_now(geo, execute, output_format):
 @click.option("--format", "output_format", type=click.Choice(["text", "json", "signals-json"]),
               default="text", show_default=True,
               help="signals-json exports typed normalized interest points (requires --execute).")
-def intelligence_explore_evidence(term, country, source_file, timeframe, execute, output_format):
+@click.option("--output-file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Save signals-json to a new UTF-8 file; never overwrite existing files.")
+def intelligence_explore_evidence(term, country, source_file, timeframe, execute, output_format, output_file):
     """M04: related searches and normalized interest without exact search volume."""
     from mcp_trendpulse.intelligence_explore import (
         discover_explore, format_explore_report, select_seed,
@@ -1813,6 +1815,11 @@ def intelligence_explore_evidence(term, country, source_file, timeframe, execute
 
     if output_format == "signals-json" and not execute:
         raise click.ClickException("signals-json requires --execute; preview contains no evidence")
+    if output_file is not None:
+        if output_format != "signals-json":
+            raise click.ClickException("--output-file requires --format signals-json")
+        if output_file.exists() or output_file.is_symlink() or not output_file.parent.is_dir():
+            raise click.ClickException("Explore interest destination must be a new file in an existing directory.")
     try:
         if source_file is not None:
             source_data = _load_bounded_intelligence_file(source_file, 128 * 1024, "Source input too large")
@@ -1840,7 +1847,8 @@ def intelligence_explore_evidence(term, country, source_file, timeframe, execute
         if interest["status"] == "observed_partial":
             # Exported points no longer carry the report's omission metadata.
             signals = [{**signal, "coverage_status": "partial"} for signal in signals]
-        _emit_offline_signals({"status": interest["status"], "signals": signals}, "Explore interest")
+        _emit_offline_signals({"status": interest["status"], "signals": signals}, "Explore interest",
+                              output_file=output_file)
     elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
@@ -2012,14 +2020,18 @@ def intelligence_github_problems(query, repository, days, limit, execute, output
         click.echo(format_github_problems(report))
 
 
-def _emit_offline_signals(report, evidence_kind):
+def _emit_offline_signals(report, evidence_kind, *, output_file=None):
     """Export only source-attributed signals in the offline analysis input shape."""
     if report["status"] == "planned":
         raise click.ClickException("signals-json requires --execute; preview contains no evidence")
     if report["status"] not in ("observed", "observed_partial") or not report["signals"]:
         raise click.ClickException(f"No exportable {evidence_kind} evidence: {report['status']}")
-    click.echo(json.dumps({"signals": report["signals"]}, ensure_ascii=False,
-                          allow_nan=False, sort_keys=True))
+    document = json.dumps({"signals": report["signals"]}, ensure_ascii=False,
+                          allow_nan=False, sort_keys=True) + "\n"
+    if output_file is None:
+        click.echo(document, nl=False)
+    else:
+        _save_new_brief_report(output_file, document, kind="JSON", label=evidence_kind)
 
 
 @intelligence.command("npm-downloads")
