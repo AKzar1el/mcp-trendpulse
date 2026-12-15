@@ -823,6 +823,12 @@ separately on the exact pushed M11 code commit.
   Unknown leading/trailing source days without provider-declared
   expected window are stated as unverified, not assumed complete.
   Minimum two complete windows: daily 7+7, weekly 4+4, monthly 3+3.
+- **Recent-zero regression:** Earlier measured positives must not be
+  erased by two latest all-zero windows. Report `unconfirmed_change`
+  with an explicit historical-activity explanation and undefined relative
+  change; reserve `no_activity_observed` for entirely zero supplied history.
+  Deterministic daily, weekly and monthly regression cases are covered
+  without provider calls or quota changes.
 - **Conservative heuristics only:** sustained, declining,
   rising_not_acceleration_verified, accelerating after 3 complete
   increasing windows, new_in_observed_window only when ALL prior
