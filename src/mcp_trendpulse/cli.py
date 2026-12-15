@@ -1972,14 +1972,17 @@ def intelligence_wikimedia_pageviews(article, project, days, end_date, execute, 
               help="Maximum first-page results to request; no hidden pagination.")
 @click.option("--execute", is_flag=True,
               help="Explicit opt-in to one cached or quota-reserved Algolia HN search.")
-@click.option("--format", "output_format", type=click.Choice(["text", "json"]),
-              default="text", show_default=True)
+@click.option("--format", "output_format", type=click.Choice(["text", "json", "signals-json"]),
+              default="text", show_default=True,
+              help="signals-json exports typed story evidence (requires --execute).")
 def intelligence_hn_discussions(query, tag, days, limit, execute, output_format):
     """M07: bounded recent HN community activity, not verified market demand."""
     from mcp_trendpulse.intelligence_hn_algolia import (
         discover_hn_discussions, format_hn_report,
     )
 
+    if output_format == "signals-json" and tag == "comment":
+        raise click.ClickException("HN comment samples have no typed story signals; use text or json")
     try:
         report = discover_hn_discussions(
             query=query, tag=tag, days=days,
@@ -1989,7 +1992,9 @@ def intelligence_hn_discussions(query, tag, days, limit, execute, output_format)
         raise click.ClickException(
             "Invalid HN research phrase, tag, lookback or page limit"
         ) from None
-    if output_format == "json":
+    if output_format == "signals-json":
+        _emit_offline_signals(report, "HN story")
+    elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
         click.echo(format_hn_report(report))
@@ -2007,8 +2012,9 @@ def intelligence_hn_discussions(query, tag, days, limit, execute, output_format)
               show_default=True, help="Number of first-page issues to inspect.")
 @click.option("--execute", is_flag=True,
               help="Use existing cached or quota-checked GitHub Issues collector.")
-@click.option("--format", "output_format", type=click.Choice(["text", "json"]),
-              default="text", show_default=True)
+@click.option("--format", "output_format", type=click.Choice(["text", "json", "signals-json"]),
+              default="text", show_default=True,
+              help="signals-json exports typed offline evidence (requires --execute).")
 def intelligence_github_problems(query, repository, days, limit, execute, output_format):
     """M08: one bounded public GitHub-issue search, not unique customers."""
     from mcp_trendpulse.intelligence_github_issues import (
@@ -2023,7 +2029,9 @@ def intelligence_github_problems(query, repository, days, limit, execute, output
         raise click.ClickException(
             "Invalid public GitHub issue phrase, owner/repo or lookback"
         ) from None
-    if output_format == "json":
+    if output_format == "signals-json":
+        _emit_offline_signals(report, "GitHub issue")
+    elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
         click.echo(format_github_problems(report))

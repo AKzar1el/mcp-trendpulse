@@ -20,6 +20,25 @@ uv run --locked mcp-trendpulse-cli intelligence hn-discussions --query "AI agent
 uv run --locked mcp-trendpulse-cli intelligence hn-discussions --query "AI agents" --tag show_hn --days 14 --limit 8 --execute --format json
 ```
 
+To send validated story signals directly to the offline research report,
+use `--format signals-json` with `--execute`:
+
+```bash
+uv run --locked mcp-trendpulse-cli intelligence hn-discussions --query "AI agents" --tag story --days 14 --execute --format signals-json > hn-signals.json
+uv run --locked mcp-trendpulse-cli intelligence research-report --input hn-signals.json --format text
+```
+
+Use a shell that redirects stdout as UTF-8 without a byte order mark (such
+as Bash or PowerShell 7), and choose a new output file. The export contains
+only existing typed daily story observations, preserving their partial
+coverage and manual research phrase provenance. Each signal retains the
+exact tag, first-page limit, and inclusive-start/exclusive-end UTC epoch
+window in its sampling scope. `show_hn` and `ask_hn` also support it;
+`comment` is rejected before fetching, since comments
+are not story signals. Preview, no data, and unavailable results exit
+nonzero with no JSON on stdout. Keep the full `json` report to inspect
+individual source records, page coverage, and engagement metadata.
+
 Allowed `--tag` values are `story`, `comment`, `show_hn`, `ask_hn`. Comments are **separate HN objects** and have a parent `story_id`; ten comments in eight threads are not ten stories or eight independent customer problems. `show_hn` and `ask_hn` identify subsets of stories, not independent add-on counts. Each record uses an exact numeric HN `objectID` to deduplicate, and only source-generated canonical `https://news.ycombinator.com/item?id=...` links are emitted. Arbitrary external linked URLs, user identities, comment content and raw highlights are **not** persisted or exposed.
 
 The request validates an explicitly supplied printable phrase (3–90 characters), accepts 1–30 previous days, always requests **page 0 only**, with **1–20** results. Its UTC snapshot is anchored to the preceding two-hour boundary; the request's exact closed-open window appears in output. A repeated identical invocation within the anchored window can hit the two-hour validated cache without network. This is a limited recent sample, not a crawl, a complete result set or a timestamped social-media trend index.
