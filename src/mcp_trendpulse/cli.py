@@ -1789,7 +1789,7 @@ def intelligence_trending_now(geo, execute, output_format):
               help="Uppercase ISO alpha-2 market; use with --term.")
 @click.option("--source-file", type=click.Path(
               exists=True, dir_okay=False, path_type=Path), default=None,
-              help="Bounded local JSON observed M01 RSS or M03 BigQuery report.")
+              help="Bounded local JSON observed M01 RSS or M03 BigQuery report or signals-json bundle.")
 @click.option("--timeframe", type=click.Choice(["today 3-m", "today 12-m"]),
               default="today 3-m", show_default=True)
 @click.option("--execute", is_flag=True,

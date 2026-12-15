@@ -33,6 +33,19 @@ inconsistent market/source is refused. Only `today 3-m` and
 `today 12-m` windows are accepted. No automatic topic harvesting,
 keyword expansion, proxies, or background jobs are added.
 
+The same preview also accepts a saved `--format signals-json` export from
+M01 or M03, without collecting the source again:
+
+```powershell
+uv run --locked mcp-trendpulse-cli intelligence explore-evidence --source-file .\rss-signals.json --format json
+```
+
+An exported bundle must contain 1-25 fully observed, fresh typed signals
+from exactly one of those sources and one country. Mixed-source, mixed-country,
+partial or invalid bundles are refused; the first eligible term in a valid
+bundle is the seed, not a new demand measurement. Preview remains offline;
+`--execute` is still required for the existing capped provider operations.
+
 ## Reuse normalized interest offline
 
 When Explore returns usable interest points, export the existing typed
