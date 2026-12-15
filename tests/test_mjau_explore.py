@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from click.testing import CliRunner
@@ -670,6 +670,87 @@ def test_cli_interest_export_preview_does_not_discover(monkeypatch):
     assert result.exit_code == 1, result.output
     assert not result.stdout
     assert "requires --execute" in result.stderr
+
+
+@pytest.mark.parametrize("corruption", [
+    "scope", "mixed_batch", "duplicate_date", "unsorted_dates", "missing_value",
+    "forged_provenance", "unexplained_omission", "false_truncation",
+])
+def test_cli_interest_export_rejects_noncanonical_cached_batch(tmp_path, monkeypatch, corruption):
+    provider = Provider()
+    store = BudgetCache(tmp_path)
+    original = explore.discover_explore
+
+    async def discover(seed, *, execute, timeframe):
+        return await original(seed, execute=execute, timeframe=timeframe,
+                              provider=provider, cache=store, observed_at=NOW)
+
+    monkeypatch.setattr(explore, "discover_explore", discover)
+    runner = CliRunner()
+    args = ["intelligence", "explore-evidence", "--term", "Umetna inteligenca",
+            "--country", "SI", "--execute", "--format", "signals-json"]
+    first = runner.invoke(cli, args)
+    assert first.exit_code == 0, first.output
+    assert len(json.loads(first.stdout)["signals"]) == 3
+    seed = explore.select_seed(term="Umetna inteligenca", country="SI")
+    key = explore._cache_key(seed, "today 3-m", "interest")
+    cached = store.cached(key)
+    result = cached["result"]
+    signals = result["signals"]
+    if corruption == "scope":
+        signals[0]["sampling_scope"] = signals[0]["sampling_scope"].replace("3-m", "12-m")
+    elif corruption == "mixed_batch":
+        signals[0]["observed_at"] = "2026-11-20T11:00:00Z"
+    elif corruption == "duplicate_date":
+        signals[1] = dict(signals[0])
+    elif corruption == "unsorted_dates":
+        signals.reverse()
+    elif corruption == "missing_value":
+        signals[0].update(value=None, coverage_status="no_data")
+    elif corruption == "forged_provenance":
+        signals[0]["provenance"]["source_record_id"] = "not-issued-by-explore"
+    elif corruption == "unexplained_omission":
+        result["source_points_received"] += 1
+    else:
+        result.update(status="observed_partial", points_truncated=True)
+    store.save(key, cached, explore.CACHE_TTL_SECONDS)
+
+    repeat = runner.invoke(cli, args)
+    assert repeat.exit_code == 1, repeat.output
+    assert not repeat.stdout
+    assert "local_daily_budget_exhausted" in repeat.stderr
+    assert len(provider.calls) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("input_cap", [False, True])
+async def test_cached_interest_preserves_legitimate_truncation(tmp_path, input_cap):
+    seed = explore.select_seed(term="Umetna inteligenca", country="SI")
+    store = BudgetCache(tmp_path)
+    valid_count = 3 if input_cap else 17
+    points = [
+        {"date": (NOW.date() - timedelta(days=i)).isoformat(),
+         "value": i, "keyword": seed["term"]}
+        for i in range(1, valid_count + 1)
+    ]
+    if input_cap:
+        points.extend({"date": "invalid"} for _ in range(401 - valid_count))
+    provider = Provider(interest=points)
+    first = await explore.discover_explore(
+        seed, provider=provider, cache=store, observed_at=NOW, execute=True,
+    )
+    interest = first["interest"]
+    assert interest["status"] == "observed_partial"
+    assert interest["points_truncated"] is True
+    assert interest["source_points_received"] == (401 if input_cap else 17)
+    assert interest["source_points_rejected"] == (397 if input_cap else 0)
+    assert len(interest["signals"]) == (3 if input_cap else 16)
+    repeat = await explore.discover_explore(
+        seed, provider=provider, cache=store, observed_at=NOW, execute=True,
+    )
+    assert repeat["interest"] == {**interest, "cache_hit": True}
+    assert repeat["provider_operations_attempted"] == 0
+    assert len(provider.calls) == 2
 
 
 @pytest.mark.parametrize("destination", ["existing", "missing-parent", "wrong-format", "preview"])
