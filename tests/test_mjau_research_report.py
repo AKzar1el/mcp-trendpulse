@@ -863,6 +863,41 @@ def test_m14_review_text_rise_preview_includes_scope_window_and_source_ids():
     assert rise["source_id"] in text
     assert rise["source_reference_ids"][0] in text
     assert "NOT absolute demand" in text
+    assert "country=US; language=en" in text
+
+
+def test_text_groups_distinguish_market_language_periods_and_partial_coverage():
+    report = synthesize_public_research([
+        record(country="US", language="en", record_id="us-1"),
+        record(country="US", language="en", record_id="us-2",
+               day=START + timedelta(days=2), status="partial"),
+        record(country="GB", language="en", record_id="gb-1"),
+        record(country=None, language=None, record_id="unknown-1"),
+    ])
+    text = format_public_research(report)
+    us = next(line for line in text.splitlines() if "country=US; language=en" in line)
+    gb = next(line for line in text.splitlines() if "country=GB; language=en" in line)
+    unknown = next(
+        line for line in text.splitlines()
+        if "country=unspecified; language=unspecified" in line
+    )
+    assert "period starts=2026-11-01..2026-11-03" in us
+    assert "coverage=contains non-observed rows" in us
+    assert "2 sampled source rows" in us
+    assert "period starts=2026-11-01..2026-11-01" in gb
+    assert "coverage=all supplied rows observed" in gb
+    assert "coverage=all supplied rows observed" in unknown
+    assert "worldwide" not in unknown
+
+
+def test_text_group_preview_reports_actual_displayed_count():
+    report = synthesize_public_research([
+        record(term=f"topic {i}", record_id=f"topic-{i}") for i in range(10)
+    ])
+    text = format_public_research(report)
+    assert "Public attention proxies: 10 source/term groups (8 previewed)" in text
+    assert text.count("period starts=") == 8
+    assert "more groups appear in JSON preview" in text
 
 
 def test_m14_review_text_rise_preview_is_bounded_at_four():

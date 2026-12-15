@@ -752,7 +752,9 @@ def format_public_research(report: dict[str, Any]) -> str:
         reference_sample = ", ".join(rise["source_reference_ids"][:2])
         lines.append(
             f"- {rise['term']} | {rise['source_id']}: {rise['metric_type']} "
-            f"({rise['metric_unit']}) | {first} vs {second} "
+            f"({rise['metric_unit']}) | "
+            f"country={rise['country'] or 'unspecified'}; "
+            f"language={rise['language'] or 'unspecified'} | {first} vs {second} "
             f"| source-specific {rise['source_specific_change_pct']:+.2f}% "
             f"| sampled evidence IDs: {reference_sample} "
             "| NOT absolute demand"
@@ -768,12 +770,20 @@ def format_public_research(report: dict[str, Any]) -> str:
         groups = report[key]
         lines.append(
             f"{title}: {report['source_group_totals'][key]} source/term groups "
-            f"({len(groups)} previewed)"
+            f"({min(len(groups), 8)} previewed)"
         )
         for item in groups[:8]:
+            coverage = (
+                "contains non-observed rows" if item["source_coverage_partial_or_unavailable"]
+                else "all supplied rows observed"
+            )
             lines.append(
                 f"- {item['term']} | {item['source_id']}:"
                 f"{item['metric_type']} ({item['metric_unit']}) | "
+                f"country={item['country'] or 'unspecified'}; "
+                f"language={item['language'] or 'unspecified'} | "
+                f"period starts={item['first_source_period']}..{item['last_source_period']} | "
+                f"coverage={coverage} | "
                 f"{item['source_records_in_supplied_sample']} sampled source rows "
                 f"| {item['source_url']}"
             )
