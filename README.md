@@ -549,6 +549,9 @@ For a saved bundle, use `intelligence research-report --input FILE`
 `intelligence lifecycle --input FILE` (1-500; comparable dated history only).
 Each accepts a bounded file of at most 128 KiB. These are offline analysis
 paths, not new provider calls or forecasts; source metrics must stay separate.
+For `intelligence lifecycle`, use `--format json --output-file lifecycle.json`
+or `--format text --output-file lifecycle.txt` to preserve the offline report
+as a new UTF-8 file without shell redirection or overwriting saved evidence.
 See the [cross-source report](docs/cross-source-research-report.md) and
 [historical lifecycle](docs/historical-momentum-lifecycle.md) for interpretation
 and coverage limits. This documents the source checkout, not a new PyPI release.
