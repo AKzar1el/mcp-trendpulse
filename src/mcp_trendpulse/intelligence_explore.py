@@ -301,44 +301,44 @@ def _cached_operation(
                              and omitted == 0 and not truncated) else None
     if not isinstance(output.get("signals"), list) or len(output["signals"]) > MAX_INTEREST_OUTPUT_POINTS:
         return None
-    checked = []
     try:
-        for raw_signal in output["signals"]:
-            signal = TrendSignal.model_validate(raw_signal)
-            if (
-                signal.source_id != "google_trends_explore"
-                or signal.country != seed["country"]
-                or signal.language is not None
-                or signal.source_url != SOURCE_URL
-                or signal.raw_term != seed["term"]
-                or signal.normalized_term != seed["term"].casefold()
-                or signal.metric_type != "google_trends_normalized_interest"
-                or signal.observed_at > observed
-                or signal.provenance.method != "community_provider"
-                or signal.provenance.is_observed_search_query
-                or signal.provenance.sampling_basis
-                   != "within_query_geography_and_timeframe_normalized_interest"
-                or signal.period.start_date > observed.date()
-                or signal.period.start_date != signal.period.end_date
-                or signal.period.granularity != "point_in_time"
-            ):
+        signals = [TrendSignal.model_validate(row) for row in output["signals"]]
+        checked = [signal.model_dump(mode="json") for signal in signals]
+        if signals:
+            batch_time = signals[0].observed_at
+            if batch_time > observed:
                 return None
-            checked.append(signal.model_dump(mode="json"))
+            # Reuse the fresh-provider mapping to enforce one canonical batch,
+            # including dates, scope, coverage, order and source provenance.
+            rebuilt = _interest([
+                {"date": signal.period.start_date.isoformat(),
+                 "value": signal.value, "keyword": signal.raw_term}
+                for signal in signals
+            ], seed=seed, timeframe=timeframe, observed=batch_time)
+            if rebuilt["signals"] != checked:
+                return None
     except (TypeError, ValueError, KeyError):
-        return None
-    if (output["status"] in {"observed", "observed_partial"} and not checked
-            or output["status"] == "observed_empty" and checked):
         return None
     received = output.get("source_points_received")
     rejected = output.get("source_points_rejected")
     truncated = output.get("points_truncated")
     if (type(received) is not int or type(rejected) is not int
             or type(truncated) is not bool or received < 0
-            or rejected < 0 or received < rejected + len(checked)
-            or output.get("basis") != INTEREST_BASIS
-            or (output["status"] == "observed" and (rejected or truncated))
-            or (output["status"] == "observed_partial" and not (rejected or truncated))
-            or (output["status"] == "observed_empty" and received)):
+            or not 0 <= rejected <= min(received, MAX_INTEREST_INPUT_POINTS)
+            or output.get("basis") != INTEREST_BASIS):
+        return None
+    accepted = min(received, MAX_INTEREST_INPUT_POINTS) - rejected
+    expected_truncated = (received > MAX_INTEREST_INPUT_POINTS
+                          or accepted > MAX_INTEREST_OUTPUT_POINTS)
+    expected_status = (
+        "observed_partial" if checked and (rejected or expected_truncated)
+        else "observed" if checked
+        else "observed_empty" if received == 0
+        else "invalid_provider_shape"
+    )
+    if (len(checked) != min(accepted, MAX_INTEREST_OUTPUT_POINTS)
+            or truncated != expected_truncated
+            or output["status"] != expected_status):
         return None
     # Never return unknown SQLite JSON fields, even when their associated
     # signals validate: arbitrary storage metadata may include secrets.
