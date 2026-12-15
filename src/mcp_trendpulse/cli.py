@@ -148,11 +148,14 @@ def bigquery_sql(country, kind, limit, snapshot_date, region_code, dma_id):
 @click.option("--format", "output_format", type=click.Choice(["json", "text", "signals-json"]),
               default="json", show_default=True,
               help="signals-json exports typed offline evidence (requires --execute).")
+@click.option("--output-file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Save signals-json to a new UTF-8 file; never overwrite existing files.")
 def bigquery_discover(country, kind, limit, snapshot_date, region_code, dma_id,
-                      project_id, execute, output_format):
+                      project_id, execute, output_format, output_file):
     """Discover public source terms without a site property or paid fallback."""
     from mcp_trendpulse.bigquery_trends import discover_sandbox_trends
 
+    _check_signal_output_destination(output_format, execute, output_file)
     try:
         result = discover_sandbox_trends(
             country=country.strip().upper(), kind=kind, limit=limit,
@@ -173,7 +176,7 @@ def bigquery_discover(country, kind, limit, snapshot_date, region_code, dma_id,
             if result["status"] == "observed_partial":
                 signal["coverage_status"] = "partial"
             signals.append(signal)
-        _emit_offline_signals({**result, "signals": signals}, "BigQuery rank")
+        _emit_offline_signals({**result, "signals": signals}, "BigQuery rank", output_file=output_file)
         return
     if output_format == "json":
         click.echo(json.dumps(result, ensure_ascii=False, allow_nan=False, sort_keys=True))
@@ -1638,7 +1641,7 @@ def print_articles(articles, *, export_dir=None):
     help="Opt-in free-only public intelligence. No paid providers or background polling.",
     epilog=(
         "Offline evidence workflow: use a supported source command with --execute "
-        "and --format signals-json to save typed observations. After a successful "
+        "and --format signals-json --output-file FILE to save typed observations. After a successful "
         "export, run research-report --input FILE for source-attributed evidence "
         "with no provider calls. Use cluster-keywords for lexical grouping or "
         "lifecycle for comparable dated history. See the README for source choices "
@@ -1764,12 +1767,15 @@ def intelligence_cluster_keywords(input_file, threshold, output_format):
               type=click.Choice(["text", "json", "signals-json"]),
               default="text", show_default=True,
               help="signals-json exports typed offline evidence (requires --execute).")
-def intelligence_trending_now(geo, execute, output_format):
+@click.option("--output-file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Save signals-json to a new UTF-8 file; never overwrite existing files.")
+def intelligence_trending_now(geo, execute, output_format, output_file):
     """Country-scoped public Trending Now RSS using the existing TrendSpy provider."""
     from mcp_trendpulse.intelligence_rss import (
         discover_trending_rss, format_rss_report,
     )
 
+    _check_signal_output_destination(output_format, execute, output_file)
     try:
         if output_format == "signals-json":
             with redirect_stdout(io.StringIO()):
@@ -1783,7 +1789,8 @@ def intelligence_trending_now(geo, execute, output_format):
         if result["status"] == "observed_partial":
             # The bundle omits report metadata, so retain incomplete feed coverage.
             signals = [{**signal, "coverage_status": "partial"} for signal in signals]
-        _emit_offline_signals({"status": result["status"], "signals": signals}, "RSS trend")
+        _emit_offline_signals({"status": result["status"], "signals": signals}, "RSS trend",
+                              output_file=output_file)
     elif output_format == "json":
         click.echo(json.dumps(result, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
@@ -1815,11 +1822,7 @@ def intelligence_explore_evidence(term, country, source_file, timeframe, execute
 
     if output_format == "signals-json" and not execute:
         raise click.ClickException("signals-json requires --execute; preview contains no evidence")
-    if output_file is not None:
-        if output_format != "signals-json":
-            raise click.ClickException("--output-file requires --format signals-json")
-        if output_file.exists() or output_file.is_symlink() or not output_file.parent.is_dir():
-            raise click.ClickException("Explore interest destination must be a new file in an existing directory.")
+    _check_signal_output_destination(output_format, execute, output_file)
     try:
         if source_file is not None:
             source_data = _load_bounded_intelligence_file(source_file, 128 * 1024, "Source input too large")
@@ -1877,13 +1880,16 @@ def intelligence_explore_evidence(term, country, source_file, timeframe, execute
 @click.option("--format", "output_format", type=click.Choice(["json", "text", "signals-json"]),
               default="text", show_default=True,
               help="signals-json exports typed weekly stats (requires --execute).")
+@click.option("--output-file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Save signals-json to a new UTF-8 file; never overwrite existing files.")
 def intelligence_bing_keywords(term, country, language, kind, start_date, end_date,
-                               limit, execute, output_format):
+                               limit, execute, output_format, output_file):
     """M05: market-wide Bing keyword impressions, never website performance."""
     from mcp_trendpulse.intelligence_bing_keywords import (
         discover_bing_keyword, format_bing_report,
     )
 
+    _check_signal_output_destination(output_format, execute, output_file)
     if output_format == "signals-json":
         if not execute:
             raise click.ClickException("signals-json requires --execute; preview contains no evidence")
@@ -1907,7 +1913,7 @@ def intelligence_bing_keywords(term, country, language, kind, start_date, end_da
             result = {**result, "signals": [
                 {**signal, "coverage_status": "partial"} for signal in result["signals"]
             ]}
-        _emit_offline_signals(result, "Bing weekly keyword")
+        _emit_offline_signals(result, "Bing weekly keyword", output_file=output_file)
     elif output_format == "json":
         click.echo(json.dumps(result, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
@@ -1928,12 +1934,15 @@ def intelligence_bing_keywords(term, country, language, kind, start_date, end_da
 @click.option("--format", "output_format", type=click.Choice(["text", "json", "signals-json"]),
               default="text", show_default=True,
               help="signals-json exports typed offline evidence (requires --execute).")
-def intelligence_wikimedia_pageviews(article, project, days, end_date, execute, output_format):
+@click.option("--output-file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Save signals-json to a new UTF-8 file; never overwrite existing files.")
+def intelligence_wikimedia_pageviews(article, project, days, end_date, execute, output_format, output_file):
     """M06: daily user pageviews; never site analytics or search volume."""
     from mcp_trendpulse.intelligence_wikimedia import (
         discover_pageviews, format_pageviews,
     )
 
+    _check_signal_output_destination(output_format, execute, output_file)
     try:
         report = discover_pageviews(
             article_title=article, project=project, days=days,
@@ -1944,7 +1953,7 @@ def intelligence_wikimedia_pageviews(article, project, days, end_date, execute, 
             "Invalid Wikimedia project, exact article title, or comparison period"
         ) from None
     if output_format == "signals-json":
-        _emit_offline_signals(report, "Wikimedia pageview")
+        _emit_offline_signals(report, "Wikimedia pageview", output_file=output_file)
     elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
@@ -2020,6 +2029,18 @@ def intelligence_github_problems(query, repository, days, limit, execute, output
         click.echo(format_github_problems(report))
 
 
+def _check_signal_output_destination(output_format, execute, output_file):
+    """Reject unusable file destinations before any provider or quota operation."""
+    if output_file is None:
+        return
+    if output_format != "signals-json":
+        raise click.ClickException("--output-file requires --format signals-json")
+    if not execute:
+        raise click.ClickException("signals-json requires --execute; preview contains no evidence")
+    if output_file.exists() or output_file.is_symlink() or not output_file.parent.is_dir():
+        raise click.ClickException("Evidence destination must be a new file in an existing directory.")
+
+
 def _emit_offline_signals(report, evidence_kind, *, output_file=None):
     """Export only source-attributed signals in the offline analysis input shape."""
     if report["status"] == "planned":
@@ -2044,11 +2065,14 @@ def _emit_offline_signals(report, evidence_kind, *, output_file=None):
 @click.option("--format", "output_format",
               type=click.Choice(["text", "json", "signals-json"]), default="text",
               show_default=True, help="signals-json exports typed offline evidence (requires --execute).")
-def intelligence_npm_downloads(package_name, days, execute, output_format):
+@click.option("--output-file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Save signals-json to a new UTF-8 file; never overwrite existing files.")
+def intelligence_npm_downloads(package_name, days, execute, output_format, output_file):
     """M09: npm package tarball requests, not users or purchase demand."""
     from mcp_trendpulse.intelligence_package_downloads import (
         discover_package_downloads, format_package_downloads,
     )
+    _check_signal_output_destination(output_format, execute, output_file)
     try:
         report = discover_package_downloads(
             ecosystem="npm", package=package_name,
@@ -2059,7 +2083,7 @@ def intelligence_npm_downloads(package_name, days, execute, output_format):
             "Invalid npm package name or daily history window"
         ) from None
     if output_format == "signals-json":
-        _emit_offline_signals(report, "package")
+        _emit_offline_signals(report, "package", output_file=output_file)
     elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
@@ -2076,11 +2100,14 @@ def intelligence_npm_downloads(package_name, days, execute, output_format):
 @click.option("--format", "output_format",
               type=click.Choice(["text", "json", "signals-json"]), default="text",
               show_default=True, help="signals-json exports typed offline evidence (requires --execute).")
-def intelligence_pypi_downloads(package_name, days, execute, output_format):
+@click.option("--output-file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Save signals-json to a new UTF-8 file; never overwrite existing files.")
+def intelligence_pypi_downloads(package_name, days, execute, output_format, output_file):
     """M10: PyPI Stats downloads excluding known mirrors, not unique users."""
     from mcp_trendpulse.intelligence_package_downloads import (
         discover_package_downloads, format_package_downloads,
     )
+    _check_signal_output_destination(output_format, execute, output_file)
     try:
         report = discover_package_downloads(
             ecosystem="pypi", package=package_name,
@@ -2091,7 +2118,7 @@ def intelligence_pypi_downloads(package_name, days, execute, output_format):
             "Invalid PyPI package name or daily history window"
         ) from None
     if output_format == "signals-json":
-        _emit_offline_signals(report, "package")
+        _emit_offline_signals(report, "package", output_file=output_file)
     elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:
@@ -2112,11 +2139,14 @@ def intelligence_pypi_downloads(package_name, days, execute, output_format):
 @click.option("--format", "output_format", type=click.Choice(["text", "json", "signals-json"]),
               default="text", show_default=True,
               help="signals-json exports typed offline evidence (requires --execute).")
-def intelligence_stackexchange_questions(tag, term, days, limit, execute, output_format):
+@click.option("--output-file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Save signals-json to a new UTF-8 file; never overwrite existing files.")
+def intelligence_stackexchange_questions(tag, term, days, limit, execute, output_format, output_file):
     """M11: public question recurrence, not customer demand or search volume."""
     from mcp_trendpulse.intelligence_stackexchange import (
         discover_stackoverflow_questions, format_stackexchange_report,
     )
+    _check_signal_output_destination(output_format, execute, output_file)
     try:
         report = discover_stackoverflow_questions(
             tag=tag, term=term, days=days,
@@ -2127,7 +2157,7 @@ def intelligence_stackexchange_questions(tag, term, days, limit, execute, output
             "Invalid Stack Overflow tag, literal phrase or UTC search window"
         ) from None
     if output_format == "signals-json":
-        _emit_offline_signals(report, "Stack Exchange question")
+        _emit_offline_signals(report, "Stack Exchange question", output_file=output_file)
     elif output_format == "json":
         click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
     else:

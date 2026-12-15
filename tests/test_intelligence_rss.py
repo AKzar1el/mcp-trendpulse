@@ -316,8 +316,9 @@ def test_cli_invalid_market_fails_before_network():
 
 
 @pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.parametrize("save_file", [False, True])
 def test_cli_rss_signal_bundle_round_trips_into_offline_research(
-    tmp_path, monkeypatch, partial,
+    tmp_path, monkeypatch, partial, save_file,
 ):
     rows = [row("AI agents")]
     if partial:
@@ -337,19 +338,24 @@ def test_cli_rss_signal_bundle_round_trips_into_offline_research(
 
     monkeypatch.setattr(intelligence_rss, "discover_trending_rss", collect)
     runner = CliRunner()
+    path = tmp_path / "rss-signals.json"
+    output_args = ["--output-file", str(path)] if save_file else []
     exported = runner.invoke(cli, [
         "intelligence", "trending-now", "--geo", "SI", "--execute",
-        "--format", "signals-json",
+        "--format", "signals-json", *output_args,
     ])
     assert exported.exit_code == 0, exported.output
-    bundle = json.loads(exported.output)
+    if save_file:
+        assert not exported.stdout
+        bundle = json.loads(path.read_bytes().decode("utf-8"))
+    else:
+        bundle = json.loads(exported.output)
+        path.write_text(exported.output, encoding="utf-8")
     expected = dict(reports[0]["trends"][0]["signal"])
     if partial:
         expected["coverage_status"] = "partial"
     assert bundle == {"signals": [expected]}
     assert TrendSignal.model_validate(expected).value is None
-    path = tmp_path / "rss-signals.json"
-    path.write_text(exported.output, encoding="utf-8")
     research = runner.invoke(cli, [
         "intelligence", "research-report", "--input", str(path), "--format", "json",
     ])

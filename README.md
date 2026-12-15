@@ -522,7 +522,7 @@ uv run --locked mcp-trendpulse-cli intelligence research-report --input docs/exa
 This uses saved historical observations, not fresh measurements. It makes no
 provider calls and does not change caches or quotas. To collect new evidence,
 choose the source that actually measures your question. These source-checkout
-commands support `--execute --format signals-json` for typed exports:
+commands support `--execute --format signals-json --output-file FILE` for typed exports:
 
 | Source command (after `mcp-trendpulse-cli`) | Evidence, not an interchangeable demand score |
 | --- | --- |
@@ -534,9 +534,17 @@ commands support `--execute --format signals-json` for typed exports:
 | `intelligence npm-downloads` / `intelligence pypi-downloads` | Separate package download observations, not users |
 | `intelligence stackexchange-questions` | Bounded public question sample, not customer demand |
 
-Check each command's `--help` for required source-specific arguments. Save its
-successful output as a JSON file (prefer UTF-8); do not analyze empty or failed
-exports. For a saved bundle, use `intelligence research-report --input FILE`
+Check each command's `--help` for required source-specific arguments. Direct
+file export writes a new UTF-8 JSON file without shell redirection, refuses
+existing files and missing directories before collection, and does not create
+a file for planned, empty or unavailable evidence. Without `--output-file`,
+the existing JSON stdout export remains available. For example:
+
+```bash
+uv run --locked mcp-trendpulse-cli intelligence trending-now --geo US --execute --format signals-json --output-file rss-signals.json
+```
+
+For a saved bundle, use `intelligence research-report --input FILE`
 (1-120 signals), `intelligence cluster-keywords --input FILE` (up to 200), or
 `intelligence lifecycle --input FILE` (1-500; comparable dated history only).
 Each accepts a bounded file of at most 128 KiB. These are offline analysis
