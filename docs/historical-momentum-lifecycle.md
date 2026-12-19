@@ -29,6 +29,13 @@ Or human-readable:
 
     uv run --locked mcp-trendpulse-cli intelligence lifecycle --input docs/examples/mjau-m13-observed-package-downloads.json --format text
 
+To retain the exact offline report without shell redirection (including on
+Windows PowerShell 5.1), append `--output-file lifecycle.json` to the JSON
+command, or `--output-file lifecycle.txt` to the text command. The new file is
+UTF-8; existing files and missing directories are refused. Invalid input
+does not create a report. A saved report is still an offline interpretation
+of the supplied evidence, not a new source capture or forecast.
+
 Expected outcome for both independent source groups:
 
 - `status=insufficient_history`, `lifecycle=unknown`
@@ -125,7 +132,14 @@ explicitly excluded from lifecycle arithmetic.
 The lifecycle output always carries a `status`, `lifecycle`,
 readable explanation, previous/recent source windows and bounded
 source-specific numeric diagnostics **only when the history is fully
-observed and aligned**. Conservative heuristic classes include:
+observed and aligned**. The human-readable CLI shows both window means
+with their original metric unit, the first and last source period start
+dates, and the calculated relative change. A zero baseline is explicitly
+shown as not calculated, and incomplete or otherwise incomparable windows
+never display invented means or change. When normalized interest has
+multiple batches, any displayed comparisons belong to the separately
+labeled independent batches, not to the combined series.
+Conservative heuristic classes include:
 
 - **`sustained`:** the two complete observed window means differ
   by ≤15%, with bounded intra-window coefficient of variation

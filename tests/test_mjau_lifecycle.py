@@ -649,6 +649,77 @@ def test_cli_offline_json_and_human_readable(tmp_path):
     assert human.exit_code == 0, human.output
     assert "OFFLINE M13 SOURCE-SCOPED" in human.output
     assert "no network" in human.output.lower() or "No network" in human.output
+    assert "2026-10-01..2026-10-07: 10.0 downloads" in human.output
+    assert "2026-10-08..2026-10-14: 20.0 downloads" in human.output
+    assert "Relative change: +100.0%" in human.output
+
+
+def test_text_lifecycle_windows_preserve_missing_and_zero_baselines():
+    missing = history([10] * 13)
+    no_history = format_lifecycle_report(analyze_lifecycle(missing))
+    assert "insufficient_history" in no_history
+    assert "Window means" not in no_history
+    assert "Relative change:" not in no_history
+
+    zeros = format_lifecycle_report(analyze_lifecycle(history([0] * 7 + [10] * 7)))
+    assert "2026-10-01..2026-10-07: 0.0 downloads" in zeros
+    assert "Relative change: not calculated (zero baseline)" in zeros
+
+
+def test_text_lifecycle_normalized_batches_show_only_independent_windows():
+    kw = dict(metric="google_trends_normalized_interest")
+    earlier = history([30] * 7 + [10] * 7,
+                      batch=OBSERVED - timedelta(days=1), **kw)
+    later = history([10] * 7 + [30] * 7, **kw)
+    text = format_lifecycle_report(analyze_lifecycle(earlier + later))
+    assert "incomparable_normalized_batches: unknown" in text
+    parent, batches = text.split("Independent batch", 1)
+    assert "Window means" not in parent
+    first, second = batches.split("Independent batch", 1)
+    assert "2026-10-01..2026-10-07: 30.0 relative_index_0_100" in first
+    assert "2026-10-08..2026-10-14: 10.0 relative_index_0_100" in first
+    assert "Relative change: -66.6667%" in first
+    assert "2026-10-01..2026-10-07: 10.0 relative_index_0_100" in second
+    assert "2026-10-08..2026-10-14: 30.0 relative_index_0_100" in second
+    assert "Relative change: +200.0%" in second
+
+
+@pytest.mark.parametrize("output_format", ["json", "text"])
+def test_cli_saves_offline_report_without_overwriting(tmp_path, output_format):
+    path = tmp_path / "typed_history.json"
+    path.write_text(json.dumps({"signals": history([10] * 7 + [20] * 7)}), encoding="utf-8")
+    original = path.read_bytes()
+    destination = tmp_path / f"report.{output_format}"
+    runner = CliRunner()
+    args = ["intelligence", "lifecycle", "--input", str(path), "--format", output_format]
+    expected = runner.invoke(cli, args)
+    assert expected.exit_code == 0, expected.output
+    result = runner.invoke(cli, [*args, "--output-file", str(destination)])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == ""
+    assert destination.read_bytes() == expected.stdout.encode("utf-8")
+    before = destination.read_bytes()
+    for existing in (destination, path):
+        refused = runner.invoke(cli, [*args, "--output-file", str(existing)])
+        assert refused.exit_code != 0
+    assert destination.read_bytes() == before
+    assert path.read_bytes() == original
+
+
+def test_cli_invalid_evidence_and_missing_parent_do_not_create_report(tmp_path):
+    path = tmp_path / "typed_history.json"
+    path.write_text('{"signals":[{"SECRET_PRIVATE":"value"}]}', encoding="utf-8")
+    destination = tmp_path / "report.json"
+    args = ["intelligence", "lifecycle", "--input", str(path), "--format", "json"]
+    invalid = CliRunner().invoke(cli, [*args, "--output-file", str(destination)])
+    assert invalid.exit_code != 0
+    assert "SECRET_PRIVATE" not in invalid.output
+    assert not destination.exists()
+    path.write_text(json.dumps({"signals": history([10] * 14)}), encoding="utf-8")
+    missing_parent = tmp_path / "missing" / "report.json"
+    result = CliRunner().invoke(cli, [*args, "--output-file", str(missing_parent)])
+    assert result.exit_code != 0
+    assert not missing_parent.parent.exists()
 
 
 def test_cli_oversized_or_invalid_json_is_redacted(tmp_path):

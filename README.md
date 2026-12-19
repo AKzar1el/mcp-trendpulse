@@ -14,16 +14,6 @@ The project currently ships as a **community/self-hosted MCP server** and also c
 
 Engineering context: TrendPulse is part of the [DigestSEO](https://digestseo.com/) MCP ecosystem. It complements [mcp-gsc](https://digestseo.com/gsc-mcp/) for Google Search Console data, [mcp-geo](https://digestseo.com/geo-mcp/) for AI visibility, and [mcp-web-validator](https://digestseo.com/validator-mcp/) for technical web validation. The broader architecture is documented in the [DigestSEO MCP Suite engineering case study](https://tomiseregi.si/projects/digestseo-mcp-suite).
 
-## TrendPulse Demand Brief
-
-Need a fast evidence check before choosing a topic, keyword, market, product angle, or content bet? Tomi offers a **human-produced TrendPulse Demand Brief for EUR 49**.
-
-For one decision, the brief covers up to five keywords/phrases and two geographic markets using TrendPulse's open-source research capabilities plus current public sources: search-interest direction, relative momentum, related demand, useful news context, and three concrete implications. Target turnaround is within 24 hours after payment is confirmed and the inputs are supplied.
-
-[See the exact scope and request format](https://github.com/AKzar1el/mcp-trendpulse/blob/main/DEMAND_BRIEF.md), [read a public sample brief](https://github.com/AKzar1el/mcp-trendpulse/blob/main/SAMPLE_DEMAND_BRIEF.md), or email [info@tomiseregi.si](mailto:info@tomiseregi.si?subject=TrendPulse%20Demand%20Brief%20%5BTP-RS1%5D&body=Decision%3A%0AKeywords%20(up%20to%205)%3A%0AMarkets%20(up%20to%202)%3A%0AContext%20%2F%20deadline%3A) with the subject `TrendPulse Demand Brief [TP-RS1]`.
-
-The paid brief is optional. The Community MCP remains free and unchanged, and the `TP-RS1` marker is only an inbound attribution marker; no hidden telemetry is added to the MCP.
-
 ## What TrendPulse can do
 
 ### News research
@@ -519,6 +509,53 @@ python -m mcp_trendpulse.intelligence_mcp
 
 See [source verification and free-tier rules](docs/intelligence-free-sources.md)
 and [safe provider settings and self-hosted RSSHub](docs/intelligence-provider-settings.md).
+
+### From source observations to offline research (source checkout)
+
+Try the existing seven-source example before spending any provider quota. From
+the repository root, with the locked dependencies available:
+
+```bash
+uv run --locked mcp-trendpulse-cli intelligence research-report --input docs/examples/mjau-m14-real-multisource-signals.json --format text
+```
+
+This uses saved historical observations, not fresh measurements. It makes no
+provider calls and does not change caches or quotas. To collect new evidence,
+choose the source that actually measures your question. These source-checkout
+commands support `--execute --format signals-json --output-file FILE` for typed exports:
+
+| Source command (after `mcp-trendpulse-cli`) | Evidence, not an interchangeable demand score |
+| --- | --- |
+| `intelligence trending-now` | Country-scoped grouped RSS trend labels and traffic buckets |
+| `intelligence explore-evidence` | Normalized interest points; unofficial provider availability is limited |
+| `bigquery-discover` | Public top/rising rankings; verified no-billing sandbox only |
+| `intelligence bing-keywords --kind stats` | Weekly keyword impressions; authorized Bing access required |
+| `intelligence wikimedia-pageviews` | Dated article pageview requests, not unique visitors |
+| `intelligence npm-downloads` / `intelligence pypi-downloads` | Separate package download observations, not users |
+| `intelligence stackexchange-questions` | Bounded public question sample, not customer demand |
+
+Check each command's `--help` for required source-specific arguments. Direct
+file export writes a new UTF-8 JSON file without shell redirection, refuses
+existing files and missing directories before collection, and does not create
+a file for planned, empty or unavailable evidence. Without `--output-file`,
+the existing JSON stdout export remains available. For example:
+
+```bash
+uv run --locked mcp-trendpulse-cli intelligence trending-now --geo US --execute --format signals-json --output-file rss-signals.json
+```
+
+For a saved bundle, use `intelligence research-report --input FILE`
+(1-120 signals), `intelligence cluster-keywords --input FILE` (up to 200), or
+`intelligence lifecycle --input FILE` (1-500; comparable dated history only).
+Each accepts a bounded file of at most 128 KiB. These are offline analysis
+paths, not new provider calls or forecasts; source metrics must stay separate.
+For `intelligence lifecycle`, use `--format json --output-file lifecycle.json`
+or `--format text --output-file lifecycle.txt` to preserve the offline report
+as a new UTF-8 file without shell redirection or overwriting saved evidence.
+See the [cross-source report](docs/cross-source-research-report.md) and
+[historical lifecycle](docs/historical-momentum-lifecycle.md) for interpretation
+and coverage limits. This documents the source checkout, not a new PyPI release.
+
 The separate MCP also provides 18 opportunity investigation lanes, deterministic
 buyer/evidence triage, bounded trend checks, and a time-aware outcome backtest.
 These rank research priorities, **not** startup success probabilities. See

@@ -578,3 +578,82 @@ def test_cli_preview_is_offline_and_invalid_title_is_an_error():
     ])
     assert bad.exit_code != 0
     assert "invalid" in bad.output.lower()
+
+
+@pytest.mark.parametrize("count", [14, 13])
+def test_cli_signal_export_feeds_offline_research(tmp_path, monkeypatch, count):
+    client = Fetcher(view=series(count=count))
+    discover = wiki.discover_pageviews
+    store = BudgetCache(tmp_path / "cache")
+    monkeypatch.setattr(wiki, "discover_pageviews", lambda **kwargs: discover(
+        **kwargs, observed_at=NOW, cache=store, fetcher=client,
+    ))
+    runner = CliRunner()
+    args = ["intelligence", "wikimedia-pageviews", "--article", TITLE,
+            "--project", PROJECT, "--days", "7", "--end-date", END,
+            "--execute", "--format", "signals-json"]
+    exported = runner.invoke(cli, args)
+    assert exported.exit_code == 0, exported.output
+    payload = json.loads(exported.stdout)
+    assert set(payload) == {"signals"}
+    assert len(payload["signals"]) == count
+    assert [signal["value"] for signal in payload["signals"]] == list(range(100, 100 + count))
+    for signal in payload["signals"]:
+        assert signal["source_id"] == "wikimedia_pageviews"
+        assert signal["metric_unit"] == "pageviews"
+        assert signal["country"] is None and signal["language"] == "en"
+        assert signal["provenance"]["is_observed_search_query"] is False
+        assert signal["coverage_status"] == "observed"
+    assert runner.invoke(cli, args).stdout == exported.stdout
+    full = runner.invoke(cli, [*args[:-1], "json"])
+    assert full.exit_code == 0, full.output
+    full_report = json.loads(full.stdout)
+    assert full_report["signals"] == payload["signals"]
+    assert full_report["status"] == ("observed" if count == 14 else "observed_partial")
+    evidence = tmp_path / "signals.json"
+    evidence.write_text(exported.stdout, encoding="utf-8")
+    result = runner.invoke(cli, ["intelligence", "research-report", "--input",
+                                str(evidence), "--format", "json"])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["input_signal_records"] == count
+    assert report["network_performed"] is False
+    assert report["sqlite_or_quotas_modified"] is False
+    assert report["market_demand_score"] is None
+    assert report["search_volume_estimate"] is None
+    assert report["observed_query_candidates"] == []
+    clustered = runner.invoke(cli, ["intelligence", "cluster-keywords", "--input",
+                                   str(evidence), "--format", "json"])
+    assert clustered.exit_code == 0, clustered.output
+    clusters = json.loads(clustered.stdout)
+    assert clusters["input_records"] == count
+    assert clusters["network_performed"] is False
+    assert clusters["metrics_aggregated"] is False
+    assert clusters["cluster_count"] == 1
+    group = clusters["clusters"][0]
+    assert group["country"] is None and group["language"] == "en"
+    assert sorted(member["value"] for member in group["members"]) == list(range(100, 100 + count))
+    assert {member["source_id"] for member in group["members"]} == {"wikimedia_pageviews"}
+    assert len(client.calls) == 2
+
+
+@pytest.mark.parametrize("client,status", [
+    (Fetcher(view={"items": []}), "no_data"),
+    (Fetcher(second_http=404), "zero_or_not_loaded_unknown"),
+    (Fetcher(first_http=429), "provider_rate_limited"),
+])
+def test_cli_signal_export_refuses_preview_and_nonobserved_data(tmp_path, monkeypatch, client, status):
+    discover = wiki.discover_pageviews
+    monkeypatch.setattr(wiki, "discover_pageviews", lambda **kwargs: discover(
+        **kwargs, observed_at=NOW, cache=BudgetCache(tmp_path), fetcher=client,
+    ))
+    runner = CliRunner()
+    args = ["intelligence", "wikimedia-pageviews", "--article", TITLE,
+            "--end-date", END, "--format", "signals-json"]
+    preview = runner.invoke(cli, args)
+    assert preview.exit_code != 0 and not preview.stdout
+    assert "--execute" in preview.stderr
+    assert not client.calls
+    unavailable = runner.invoke(cli, [*args, "--execute"])
+    assert unavailable.exit_code != 0 and not unavailable.stdout
+    assert status in unavailable.stderr

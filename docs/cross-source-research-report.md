@@ -31,6 +31,24 @@ Full structured report with every source's metrics and first/last periods:
 
     uv run --locked mcp-trendpulse-cli intelligence research-report --input docs/examples/mjau-m14-real-multisource-signals.json --format json
 
+For fresh country-scoped Google Trending Now evidence, export a typed bundle
+directly (one explicitly opted-in, budgeted RSS request or cache hit):
+
+    uv run --locked mcp-trendpulse-cli intelligence trending-now --geo US --execute --format signals-json > rss-signals.json
+    uv run --locked mcp-trendpulse-cli intelligence research-report --input rss-signals.json --format text
+
+Prefer UTF-8 stdout redirection (Bash or PowerShell 7). Local intelligence
+JSON readers also accept UTF-8 with a BOM and Windows PowerShell 5.1's
+BOM-marked UTF-16LE redirection. The existing limit applies to the actual
+file bytes, so UTF-16LE files can reach the limit sooner. This does not
+recover characters already corrupted by shell transcoding.
+Continue to the second command only if the export succeeds. Empty, planned,
+unavailable or rate-limited results do not produce an evidence bundle. Partial
+feed coverage remains marked partial in exported signals. These are grouped
+trend labels with approximate traffic buckets, not individually observed
+queries or exact search volumes. Use ordinary `--format json` for the full RSS
+report, including related news and collection diagnostics.
+
 The example reuses actual verified public data:
 
 | Primary-source family | Source evidence in example | Metric caveat |

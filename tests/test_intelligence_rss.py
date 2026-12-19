@@ -313,3 +313,78 @@ def test_cli_invalid_market_fails_before_network():
         "intelligence", "trending-now", "--geo", "WORLD", "--execute",
     ])
     assert result.exit_code != 0
+
+
+@pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.parametrize("save_file", [False, True])
+def test_cli_rss_signal_bundle_round_trips_into_offline_research(
+    tmp_path, monkeypatch, partial, save_file,
+):
+    rows = [row("AI agents")]
+    if partial:
+        rows.append(row("Invalid", "not a bucket"))
+    provider = FakeTrends(rows)
+    discover = intelligence_rss.discover_trending_rss
+    reports = []
+
+    async def collect(geo, *, execute):
+        report = await discover(
+            geo, execute=execute, provider=provider,
+            cache=BudgetCache(tmp_path / "cache"), observed_at=NOW,
+        )
+        reports.append(report)
+        print("Provider diagnostic must not corrupt JSON")
+        return report
+
+    monkeypatch.setattr(intelligence_rss, "discover_trending_rss", collect)
+    runner = CliRunner()
+    path = tmp_path / "rss-signals.json"
+    output_args = ["--output-file", str(path)] if save_file else []
+    exported = runner.invoke(cli, [
+        "intelligence", "trending-now", "--geo", "SI", "--execute",
+        "--format", "signals-json", *output_args,
+    ])
+    assert exported.exit_code == 0, exported.output
+    if save_file:
+        assert not exported.stdout
+        bundle = json.loads(path.read_bytes().decode("utf-8"))
+    else:
+        bundle = json.loads(exported.output)
+        path.write_text(exported.output, encoding="utf-8")
+    expected = dict(reports[0]["trends"][0]["signal"])
+    if partial:
+        expected["coverage_status"] = "partial"
+    assert bundle == {"signals": [expected]}
+    assert TrendSignal.model_validate(expected).value is None
+    research = runner.invoke(cli, [
+        "intelligence", "research-report", "--input", str(path), "--format", "json",
+    ])
+    assert research.exit_code == 0, research.output
+    report = json.loads(research.output)
+    assert report["input_signal_records"] == 1
+    assert report["source_provider_operations"] == 0
+    assert report["observed_query_candidates"] == []
+    assert report["search_volume_estimate"] is None
+    gaps = [gap for gap in report["data_gaps"] if gap["kind"] == "source_coverage"]
+    assert bool(gaps) is partial
+    assert provider.calls == [("SI", True)]
+
+
+@pytest.mark.parametrize("status", [
+    "planned", "observed_empty", "provider_rate_limited", "provider_unavailable",
+])
+def test_cli_rss_signal_bundle_refuses_non_evidence(monkeypatch, status):
+    async def collect(geo, *, execute):
+        assert execute == (status != "planned")
+        return {"status": status, "trends": []}
+
+    monkeypatch.setattr(intelligence_rss, "discover_trending_rss", collect)
+    args = ["intelligence", "trending-now", "--format", "signals-json"]
+    if status != "planned":
+        args.append("--execute")
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code != 0
+    assert "requires --execute" in result.output if status == "planned" else (
+        status in result.output
+    )
+    assert '"signals"' not in result.output
