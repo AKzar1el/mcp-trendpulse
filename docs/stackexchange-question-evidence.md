@@ -26,6 +26,22 @@ Exactly one keyless API read-only search, or validated cache repeat:
 
     uv run --locked mcp-trendpulse-cli intelligence stackexchange-questions --tag python --term timeout --days 14 --limit 10 --execute --format json
 
+For offline cross-source research, export only the typed daily question
+signals instead of the full provider report:
+
+    uv run --locked mcp-trendpulse-cli intelligence stackexchange-questions --tag python --term timeout --days 14 --limit 10 --execute --format signals-json > stackexchange-signals.json
+    uv run --locked mcp-trendpulse-cli intelligence research-report --input stackexchange-signals.json --format text
+
+Prefer UTF-8 stdout redirection (Bash or PowerShell 7); see
+[local file encoding support](cross-source-research-report.md#run-with-genuine-previously-verified-source-evidence).
+The export retains the
+original partial coverage, source and manual phrase provenance. It does
+not include full question records or turn sampled counts into total
+demand. A preview, empty result or unavailable provider produces a
+nonzero exit and no JSON on stdout; keep the full `json` report when
+you need question IDs, quota or failure details. The second command is
+offline and consumes no provider budget.
+
 Use one exact lowercase Stack Overflow tag (e.g., python, typescript,
 c#) and optionally a literal user-selected search phrase. The phrase
 is explicitly attributed as a **manual query**, not a source-observed

@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - "src/mcp_trendpulse/intelligence_*.py"
+      # Offline report logic is covered by the required pytest matrix.
+      - "!src/mcp_trendpulse/intelligence_lifecycle.py"
+      - "!src/mcp_trendpulse/intelligence_phrases.py"
       - "scripts/intelligence_live_smoke.py"
       - ".github/workflows/intelligence-live-smoke.yml"
   workflow_dispatch:

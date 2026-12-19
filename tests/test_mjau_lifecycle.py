@@ -684,6 +684,44 @@ def test_text_lifecycle_normalized_batches_show_only_independent_windows():
     assert "Relative change: +200.0%" in second
 
 
+@pytest.mark.parametrize("output_format", ["json", "text"])
+def test_cli_saves_offline_report_without_overwriting(tmp_path, output_format):
+    path = tmp_path / "typed_history.json"
+    path.write_text(json.dumps({"signals": history([10] * 7 + [20] * 7)}), encoding="utf-8")
+    original = path.read_bytes()
+    destination = tmp_path / f"report.{output_format}"
+    runner = CliRunner()
+    args = ["intelligence", "lifecycle", "--input", str(path), "--format", output_format]
+    expected = runner.invoke(cli, args)
+    assert expected.exit_code == 0, expected.output
+    result = runner.invoke(cli, [*args, "--output-file", str(destination)])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == ""
+    assert destination.read_bytes() == expected.stdout.encode("utf-8")
+    before = destination.read_bytes()
+    for existing in (destination, path):
+        refused = runner.invoke(cli, [*args, "--output-file", str(existing)])
+        assert refused.exit_code != 0
+    assert destination.read_bytes() == before
+    assert path.read_bytes() == original
+
+
+def test_cli_invalid_evidence_and_missing_parent_do_not_create_report(tmp_path):
+    path = tmp_path / "typed_history.json"
+    path.write_text('{"signals":[{"SECRET_PRIVATE":"value"}]}', encoding="utf-8")
+    destination = tmp_path / "report.json"
+    args = ["intelligence", "lifecycle", "--input", str(path), "--format", "json"]
+    invalid = CliRunner().invoke(cli, [*args, "--output-file", str(destination)])
+    assert invalid.exit_code != 0
+    assert "SECRET_PRIVATE" not in invalid.output
+    assert not destination.exists()
+    path.write_text(json.dumps({"signals": history([10] * 14)}), encoding="utf-8")
+    missing_parent = tmp_path / "missing" / "report.json"
+    result = CliRunner().invoke(cli, [*args, "--output-file", str(missing_parent)])
+    assert result.exit_code != 0
+    assert not missing_parent.parent.exists()
+
+
 def test_cli_oversized_or_invalid_json_is_redacted(tmp_path):
     path = tmp_path / "input.json"
     path.write_text("X" * (MAX_INPUT_BYTES + 1), encoding="utf-8")

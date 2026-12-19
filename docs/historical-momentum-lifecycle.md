@@ -29,6 +29,13 @@ Or human-readable:
 
     uv run --locked mcp-trendpulse-cli intelligence lifecycle --input docs/examples/mjau-m13-observed-package-downloads.json --format text
 
+To retain the exact offline report without shell redirection (including on
+Windows PowerShell 5.1), append `--output-file lifecycle.json` to the JSON
+command, or `--output-file lifecycle.txt` to the text command. The new file is
+UTF-8; existing files and missing directories are refused. Invalid input
+does not create a report. A saved report is still an offline interpretation
+of the supplied evidence, not a new source capture or forecast.
+
 Expected outcome for both independent source groups:
 
 - `status=insufficient_history`, `lifecycle=unknown`
