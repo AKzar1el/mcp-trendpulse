@@ -891,6 +891,16 @@ separately on the exact pushed M11 code commit.
   source diversity (not independent people) and one human-directed
   `next_validation_action` always explain absent coverage.
   Values from unavailable/no_data are never filled with zero.
+- **M14 next-action scope refinement (2026-12-14):** A rising query's
+  next validation action now considers discussion or package activity only
+  when it has a positive observed/partial value from a distinct public-source
+  ID, an exact normalized term, matching known country and language, and
+  overlapping recent seven-day period. Unrelated or unknown-scope evidence
+  remains visible in its original section. No semantic equivalence, buyer
+  demand, new source call, or new quota use is inferred. Regression reproduced
+  16 wrong priorities before implementation; 110 focused M14 tests passed
+  after implementation, including the saved seven-source fixture. Exact-head
+  remote CI and review remain separate integration gates.
 - **Actual seven-primary-source fixture:** original prior M03
   Google BigQuery ranked source signals (5), M05 official Bing
   keyword research weekly exact-match source records (6),

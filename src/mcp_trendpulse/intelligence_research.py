@@ -393,6 +393,28 @@ def _rising_queries(
     return outputs[:MAX_REPORT_ITEMS]
 
 
+def _has_relevant_followup(
+    rising: list[dict[str, Any]], evidence: list[dict[str, Any]],
+) -> bool:
+    """Use only positive, source-attributed activity in a matching recent scope."""
+    for row in evidence:
+        value = row["measured_value"] if row["coverage_status"] == "observed" else row["partial_source_value"]
+        if (row["source_method"] not in _SOURCE_ATTESTED_METHODS
+                or value is None or value <= 0
+                or row["country"] is None or row["language"] is None
+                or row["period"]["end_date"] > row["observed_at"][:10]):
+            continue
+        for rise in rising:
+            if (row["source_id"] != rise["source_id"]
+                    and row["normalized_term"] == rise["term"]
+                    and row["country"] == rise["country"]
+                    and row["language"] == rise["language"]
+                    and row["period"]["start_date"] <= rise["second_window_end"]
+                    and row["period"]["end_date"] >= rise["second_window_start"]):
+                return True
+    return False
+
+
 def _validation_action(
     *,
     rising: list[dict[str, Any]],
@@ -424,25 +446,27 @@ def _validation_action(
             "reason": "No source query has met the strict growth evidence gate.",
             "automatic_provider_request": False,
         }
-    if developers:
+    if _has_relevant_followup(rising, developers):
         return {
             "priority": "primary_source_problem_validation",
             "action": (
-                "Review the linked public developer discussions to verify "
+                "Review only public developer discussions matching a rising "
+                "query's exact term, known market/language and recent window to verify "
                 "a repeated, unresolved problem with actual users before "
                 "proposing a commercial product."
             ),
             "reason": (
-                "The sampled discussion records do not prove customer "
+                "Matching lexical and scoped discussion records do not prove customer "
                 "pain, independent users or ability to pay."
             ),
             "automatic_provider_request": False,
         }
-    if package:
+    if _has_relevant_followup(rising, package):
         return {
             "priority": "independent_developer_validation",
             "action": (
-                "Validate whether package download events represent "
+                "Inspect package download events matching a rising query's exact "
+                "term, known market/language and recent window; validate whether they represent "
                 "real users and an independently expressed need."
             ),
             "reason": "Registry download events are not verified adopters.",
@@ -454,7 +478,11 @@ def _validation_action(
             "Seek a second genuinely independent public source in the "
             "same market and period; verify user need before product claims."
         ),
-        "reason": "One source measurement cannot establish market demand.",
+        "reason": (
+            "No positive, distinct-source developer or package activity matches "
+            "a rising query's exact term, known market/language and recent window. "
+            "Unrelated or unknown-scope evidence cannot establish market demand."
+        ),
         "automatic_provider_request": False,
     }
 
