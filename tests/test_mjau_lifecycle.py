@@ -649,6 +649,39 @@ def test_cli_offline_json_and_human_readable(tmp_path):
     assert human.exit_code == 0, human.output
     assert "OFFLINE M13 SOURCE-SCOPED" in human.output
     assert "no network" in human.output.lower() or "No network" in human.output
+    assert "2026-10-01..2026-10-07: 10.0 downloads" in human.output
+    assert "2026-10-08..2026-10-14: 20.0 downloads" in human.output
+    assert "Relative change: +100.0%" in human.output
+
+
+def test_text_lifecycle_windows_preserve_missing_and_zero_baselines():
+    missing = history([10] * 13)
+    no_history = format_lifecycle_report(analyze_lifecycle(missing))
+    assert "insufficient_history" in no_history
+    assert "Window means" not in no_history
+    assert "Relative change:" not in no_history
+
+    zeros = format_lifecycle_report(analyze_lifecycle(history([0] * 7 + [10] * 7)))
+    assert "2026-10-01..2026-10-07: 0.0 downloads" in zeros
+    assert "Relative change: not calculated (zero baseline)" in zeros
+
+
+def test_text_lifecycle_normalized_batches_show_only_independent_windows():
+    kw = dict(metric="google_trends_normalized_interest")
+    earlier = history([30] * 7 + [10] * 7,
+                      batch=OBSERVED - timedelta(days=1), **kw)
+    later = history([10] * 7 + [30] * 7, **kw)
+    text = format_lifecycle_report(analyze_lifecycle(earlier + later))
+    assert "incomparable_normalized_batches: unknown" in text
+    parent, batches = text.split("Independent batch", 1)
+    assert "Window means" not in parent
+    first, second = batches.split("Independent batch", 1)
+    assert "2026-10-01..2026-10-07: 30.0 relative_index_0_100" in first
+    assert "2026-10-08..2026-10-14: 10.0 relative_index_0_100" in first
+    assert "Relative change: -66.6667%" in first
+    assert "2026-10-01..2026-10-07: 10.0 relative_index_0_100" in second
+    assert "2026-10-08..2026-10-14: 30.0 relative_index_0_100" in second
+    assert "Relative change: +200.0%" in second
 
 
 @pytest.mark.parametrize("output_format", ["json", "text"])
