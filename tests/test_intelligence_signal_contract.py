@@ -75,6 +75,22 @@ def test_arbitrary_keyword_bing_impressions_not_site_property_metrics():
     assert "site_url" not in signal.model_dump()
 
 
+@pytest.mark.parametrize("metric, unit, attested, start, end", [
+    ("google_trends_normalized_interest", "relative_index_0_100", False, "2026-11-01", "2026-11-20"),
+    ("bing_keyword_impressions", "impressions", True, "2026-11-01", "2026-11-20"),
+    ("bing_keyword_impressions", "impressions", False, "2026-08-22", "2026-11-20"),
+    ("bing_keyword_impressions", "impressions", False, "2026-11-01", "2026-11-21"),
+])
+def test_selected_period_aggregate_rejects_unsupported_or_misleading_windows(metric, unit, attested, start, end):
+    with pytest.raises(ValidationError):
+        build(metric_type=metric, metric_unit=unit, period=SignalPeriod(
+            start_date=start, end_date=end, granularity="selected_period_aggregate",
+        ), provenance=SignalProvenance(
+            method="official_api", sampling_basis="bing_related_exact_query_impressions",
+            is_observed_search_query=attested,
+        ))
+
+
 def test_approximate_google_traffic_bucket_never_converts_to_absolute_volume():
     signal = build(metric_type="google_trending_traffic_bucket",
                    metric_unit="approximate_search_bucket", value=None,

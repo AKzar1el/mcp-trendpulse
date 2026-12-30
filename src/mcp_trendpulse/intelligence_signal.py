@@ -128,7 +128,9 @@ class SignalPeriod(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     start_date: date
     end_date: date
-    granularity: Literal["point_in_time", "daily", "weekly", "monthly"]
+    granularity: Literal[
+        "point_in_time", "daily", "weekly", "monthly", "selected_period_aggregate",
+    ]
 
     @model_validator(mode="after")
     def validate_window(self) -> SignalPeriod:
@@ -225,6 +227,14 @@ class TrendSignal(BaseModel):
             raise ValueError("Metric unit does not match the named metric type")
         if self.published_at and self.published_at > self.observed_at:
             raise ValueError("Published time cannot follow observed time")
+
+        if self.period.granularity == "selected_period_aggregate" and (
+            self.metric_type != "bing_keyword_impressions"
+            or self.provenance.is_observed_search_query
+            or (self.period.end_date - self.period.start_date).days >= 90
+            or self.period.end_date > self.observed_at.date()
+        ):
+            raise ValueError("Invalid Bing related-keyword aggregate window")
 
         if self.metric_type == "generated_keyword_candidate":
             if (self.coverage_status != "not_measured"
