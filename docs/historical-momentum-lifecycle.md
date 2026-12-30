@@ -63,6 +63,19 @@ unexpected source payloads fail closed with generic secret-safe errors.
 The pure analysis function does not open files, SQLite connections,
 network services or subprocesses.
 
+For a mixed-source export, select the exact source IDs you want to analyze
+without manually editing the evidence file:
+
+    uv run --locked mcp-trendpulse-cli intelligence lifecycle --input docs/examples/mjau-m13-observed-package-downloads.json --source-id npm_package_downloads --format json
+
+Repeat `--source-id` to include multiple providers. Every input record is
+validated first, including excluded records; missing or misspelled IDs fail
+closed. The file and record limits still apply to the entire input, while the
+16-series limit applies to the selected records. JSON and text output disclose
+the selected sources and how many supplied records were excluded. Without a
+selector, behavior is unchanged. Selection never combines unlike series or
+changes how lifecycle labels are inferred.
+
 A series is only comparable when these values match exactly:
 
 - `source_id` and `source_url`; original `normalized_term`
@@ -164,8 +177,11 @@ Conservative heuristic classes include:
   with stable week means, substantial normalized intraweek
   amplitude and ≥0.85 minimum correlation to the four-week
   profile. This is **not** annual/holiday or causal seasonality
-- **`no_activity_observed`:** explicit zeros in all supplied
-  complete comparable windows, not global absence
+- **`no_activity_observed`:** explicit zeros in every supplied
+  comparable period, not global absence. If earlier periods were positive
+  but both latest complete windows contain measured zeros, the report
+  returns `unconfirmed_change` with the earlier activity and recent zero
+  windows explained; it does not assert inactivity across the whole sample.
 - **`unconfirmed_change`** / **`irregular_or_unclassified`:**
   abstain where there are too few repetitions or too much
   volatility to confidently choose a stricter class
