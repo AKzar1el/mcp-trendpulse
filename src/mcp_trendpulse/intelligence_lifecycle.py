@@ -661,6 +661,24 @@ def analyze_lifecycle(payload: Any) -> dict[str, Any]:
     }
 
 
+def _format_window_evidence(group: dict[str, Any], unit: str) -> str | None:
+    dates = group["compared_window_dates"]
+    comparison = group["comparison"]
+    if dates is None or comparison is None:
+        return None
+    change = comparison["recent_vs_previous_pct"]
+    change_text = (f"{change:+}%" if change is not None
+                   else "not calculated (zero baseline)")
+    return (
+        "Window means (source period starts): "
+        f"{dates['previous_first']}..{dates['previous_last']}: "
+        f"{comparison['previous_window_mean']} {unit}; "
+        f"{dates['recent_first']}..{dates['recent_last']}: "
+        f"{comparison['recent_window_mean']} {unit}. "
+        f"Relative change: {change_text}"
+    )
+
+
 def format_lifecycle_report(report: dict[str, Any]) -> str:
     lines = [
         "OFFLINE M13 SOURCE-SCOPED TREND LIFECYCLE",
@@ -675,6 +693,8 @@ def format_lifecycle_report(report: dict[str, Any]) -> str:
             f"{group['status']}: {group['lifecycle']}"
         )
         lines.append(f"  {group['reason']}")
+        if evidence := _format_window_evidence(group, group["metric_unit"]):
+            lines.append(f"  {evidence}")
         if group.get("normalized_batch_views"):
             lines.append(
                 f"  Batches: {group['normalized_batch_count']}; "
@@ -689,6 +709,8 @@ def format_lifecycle_report(report: dict[str, Any]) -> str:
                 f"  Independent batch {view['observed_at_utc']}: "
                 f"{view['status']}/{view['lifecycle']} ({compared})"
             )
+            if evidence := _format_window_evidence(view, group["metric_unit"]):
+                lines.append(f"    {evidence}")
         if group.get("normalized_batch_views_omitted"):
             lines.append(
                 f"  Earlier batches omitted from display: "

@@ -622,21 +622,35 @@ def format_phrase_hypotheses(report: dict[str, Any]) -> str:
     lines = [
         "OFFLINE MULTILINGUAL KEYWORD & PHRASE HYPOTHESES",
         f"Evidence: {report['input_records']}; candidates: {report['output_candidates']}",
+        f"Unavailable/no-data signals skipped: {report['unavailable_or_no_data_signals_skipped']}",
+        f"Unsupported-language titles/notes skipped: {report['unsupported_language_title_records_skipped']}",
+        f"Candidates omitted by output cap: {report['candidates_dropped_by_output_cap']}",
         "Generated phrases and intent are heuristics, not observed search volumes.",
+        "Evidence reference counts describe supplied records, not independent users or verified demand.",
     ]
     for field, title in (
         ("observed_query_terms", "Source-attested observed queries"),
         ("source_topics_not_queries", "Source topics (NOT observed queries)"),
         ("generated_phrase_hypotheses", "Generated phrase hypotheses"),
     ):
-        lines.append(title + ":")
-        for item in report[field][:12]:
+        candidates = report[field]
+        preview = candidates[:12]
+        lines.append(f"{title} (showing {len(preview)} of {len(candidates)} retained):")
+        if not preview:
+            lines.append("  None among retained candidates")
+        for item in preview:
+            intent = item["intent"]
             lines.append(
                 f"  {item['phrase']} [{item['language']}/"
                 f"{item['country'] or 'unspecified country'}] "
-                f"{item['intent']['label']} "
-                f"(lexical relevance {item['lexical_relevance_score']})"
+                f"{intent['label']} "
+                f"(lexical relevance {item['lexical_relevance_score']}; "
+                f"{len(item['source_observations'])} supplied evidence reference(s))"
             )
-        if len(report[field]) > 12:
-            lines.append("  ...more in JSON output")
+            cues = ", ".join(
+                f"{match['category']}: {match['cue']}" for match in intent["matched_cues"]
+            )
+            lines.append(f"    Intent cues: {cues}" if cues else f"    {intent['explanation']}")
+        if len(candidates) > len(preview):
+            lines.append(f"  ...{len(candidates) - len(preview)} more retained candidates in JSON output")
     return "\n".join(lines)
