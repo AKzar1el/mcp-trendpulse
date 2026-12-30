@@ -27,7 +27,7 @@ SOURCES = {
         "wave": 2, "access": "public/no-key",
         "signal": "CORDIS EURIO EU-funded project titles and grant IDs",
         "docs": "https://cordis.europa.eu/about/sparql",
-        "notes": "Free public SPARQL; endpoint path is undocumented, so failures must be reported.",
+        "notes": "Free public SPARQL via the CORDIS query interface; failures remain explicit.",
     },
     "copernicus": {
         "wave": 3, "access": "public/no-key",
@@ -87,7 +87,7 @@ def build(source: str, p: dict, env: dict[str, str]) -> Plan:
             f"LIMIT {limit}"
         )
         return Plan(
-            method="POST", url="https://cordis.europa.eu/datalab/sparql/query",
+            method="POST", url="https://cordis.europa.eu/datalab/sparql-api",
             body={"query": query}, body_encoding="form",
             headers={"Accept": "application/sparql-results+json"},
             budget_per_day=12, **common,
