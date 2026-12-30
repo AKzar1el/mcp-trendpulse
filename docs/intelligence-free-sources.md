@@ -69,7 +69,8 @@ can establish which representative public requests returned valid data.
 | 2 | sec_companyfacts, sec_companyconcept | Public, requires an attributable descriptive SEC User-Agent |
 | 2 | openalex | **Keyless basic queries supported**, 20 local queries/day; optional registered free key ($1/day allowance), 300 local searches/day; no paid fallback |
 | 2 | companies_house | **Requires free UK Companies House key** (600 requests per 5 minutes upstream) |
-| 2 | usaspending, cfpb, cordis | Keyless public contract awards, structured complaint records, EU project titles |
+| 2 | usaspending, cfpb | Keyless public contract awards and structured complaint records |
+| 2 | cordis | Official EURIO project titles; documented as public SPARQL, but the live query route has returned an authentication gate |
 | 3 | gleif, ecb | Keyless legal entities and official economic time series |
 | 3 | entsoe | Requires freely approved transparency API token (upstream policy applies) |
 | 3 | rsshub_local, changedetection_local | Your **own self-hosted** services only; no hosted subscriptions |
@@ -97,8 +98,20 @@ secrets and uploads a JSON diagnostic report. One failure fails the smoke
 check; "200 OK but empty" is not treated as verified market demand.
 Verified CORDIS authentication redirects are reported as
 `access_gate: authentication_required` without disclosing the redirect target.
-They remain unavailable and fail the required check. Exception diagnostics
-retain the error class rather than copying raw exception messages.
+They remain unavailable and fail the required check. The [2026-12-27 live
+run](https://github.com/AKzar1el/mcp-trendpulse/actions/runs/52169630990)
+observed 14 of 15 required sources; CORDIS alone returned HTTP 302 with
+`authentication_required`. A 2026-12-28 local bounded POST to
+`https://cordis.europa.eu/datalab/sparql/query` reproduced the same login
+gate without following redirects. The public documentation still
+describes [EURIO/SPARQL](https://cordis.europa.eu/about/sparql); this is an
+observed availability limitation, not proof of a permanent policy change.
+The separate [free CORDIS Data Extraction REST API](https://cordis.europa.eu/about/dataextractions-api)
+requires a registered user's API key. [Official bulk project datasets](https://cordis.europa.eu/projects)
+are another source for independent offline research. Neither is used as a
+silent fallback by this adapter; the keyless smoke continues to report
+the real provider outcome. Exception diagnostics retain the error class rather
+than copying raw exception messages.
 Credential-only sources are covered by offline contract tests until real
 free keys are provided. Check the *latest* PR run, not an older passing run.
 

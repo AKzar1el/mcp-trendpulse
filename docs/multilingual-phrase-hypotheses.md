@@ -12,6 +12,8 @@ For inspectable provenance and full results:
 
     uv run --locked mcp-trendpulse-cli intelligence phrase-hypotheses --input docs/examples/mjau-m12-evidence.json --format json
 
+The default text preview shows up to 12 retained candidates per evidence class, with matched intent cues (or an abstention explanation), supplied evidence reference counts, skipped-input counts and candidates omitted by the overall output cap. JSON contains all retained candidates and their individual provenance references; neither format restores candidates dropped by the overall cap. An empty preview is not evidence of zero search demand.
+
 Run directly on a saved typed source export (`--format signals-json`), without
 manually wrapping each signal. For example, reuse the existing seven-source
 fixture offline:

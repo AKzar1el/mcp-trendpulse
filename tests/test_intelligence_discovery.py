@@ -282,10 +282,12 @@ def test_seedless_plan_is_network_free(monkeypatch):
 
 
 def test_explicit_execution_produces_clean_summary(monkeypatch):
+    # This execution path uses today's date; keep the records inside its window.
+    recent_day = (date.today() - timedelta(days=1)).isoformat()
     fixtures = {
-        "openalex": observed("openalex", [work(), work("W2741809808")]),
-        "cfpb": observed("cfpb", [complaint(), complaint("102")]),
-        "ted": observed("ted", [notice(), notice("2026-4321")]),
+        "openalex": observed("openalex", [work(day=recent_day), work("W2741809808", day=recent_day)]),
+        "cfpb": observed("cfpb", [complaint(day=recent_day), complaint("102", day=recent_day)]),
+        "ted": observed("ted", [notice(day=recent_day), notice("2026-4321", day=recent_day)]),
     }
     def fake_collect(plan, **kwargs):
         if not kwargs.get("fetch"):
