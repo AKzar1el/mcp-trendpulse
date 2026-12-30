@@ -54,6 +54,26 @@ report directly. It validates the report's source and market, preserves partial
 feed coverage exactly as the typed bundle does, and rejects reports without
 observed evidence rather than treating an unavailable feed as an empty result.
 
+### Combine independently collected source bundles offline
+
+Save each provider's successful `signals-json` export to a separate file.
+For example, after collecting RSS and Wikimedia evidence, combine them
+without manually editing JSON or contacting either provider again:
+
+    uv run --locked mcp-trendpulse-cli intelligence compose-signals --input rss-signals.json --input wikimedia-signals.json --output-file combined-signals.json
+    uv run --locked mcp-trendpulse-cli intelligence research-report --input combined-signals.json --format text
+
+Each input must be a nonempty array of full typed signals or an object
+with only a `signals` array. The command accepts repeated `--input`
+options, applies the same source validation as M14, and preserves every
+original record, including partial coverage and duplicates, in input order.
+It does not aggregate, rank, refresh, or interpret the evidence. M14
+handles duplicate records and evidence limitations in the subsequent report.
+The combined input files and output are each capped at 128 KiB, and the
+combined record count must be 1-120. Invalid or oversized inputs fail the
+whole composition without emitting a partial bundle. Use a new output file (never overwrites existing evidence) or omit
+`--output-file` for JSON on stdout. Proceed only when composition succeeds.
+
 The example reuses actual verified public data:
 
 | Primary-source family | Source evidence in example | Metric caveat |
