@@ -29,6 +29,7 @@ def test_intelligence_help_explains_the_offline_evidence_workflow():
     *[["intelligence", name] for name in (
         "trending-now", "explore-evidence", "bing-keywords", "wikimedia-pageviews",
         "npm-downloads", "pypi-downloads", "stackexchange-questions",
+        "hn-discussions", "github-problems",
     )],
 ])
 def test_documented_source_export_is_available(command):
@@ -39,6 +40,10 @@ def test_documented_source_export_is_available(command):
 
 
 SOURCE_COMMANDS = [
+    (["intelligence", "hn-discussions", "--query", "timeout"],
+     "intelligence_hn_algolia", "discover_hn_discussions", None),
+    (["intelligence", "github-problems", "--query", "timeout"],
+     "intelligence_github_issues", "discover_github_problems", None),
     (["bigquery-discover", "--country", "GB"],
      "bigquery_trends", "discover_sandbox_trends", "google_trends_bigquery"),
     (["intelligence", "trending-now"],
