@@ -81,15 +81,19 @@ Build a **global, domain-independent**, free-only trend/keyword discovery engine
 - **M01 implementation note (2026-11-20):** reuse the `get_provider_set().trends.get_trending_terms(..., full_data=True)` adapter, which already calls `trendspy.trending_now_by_rss`. New `intelligence trending-now --geo US --execute` CLI is explicitly opt-in. Source-attributed `TrendSignal` records retain source RSS country, approximate *bucket* (never exact count), feed start date when available, source news references, and grouped-label provenance; language remains unknown unless the source provides it. Offline mode requires no cache or network. Local persistent `BudgetCache` provides 15-minute TTL and hard 12/UTC-day source-call cap; repeated queries are cached, and 429 shares a local cooldown. Limited RSS list is not complete Google searches.
 - **VERIFIED COMPLETE on 2026-11-20.** Implementation commit: `5337ea8f10f68fb83d46e8341342fe94de5b0832`, draft PR #328. GitHub Actions **14/14 successful**; release package validation **1,912 tests passed, 10 deselected, 3 warnings, Ruff clean**; existing free-provider smoke **15/15**. New bounded live RSS smoke run `44736869005`, job `136290351240`: **US 10/10** and **GB 10/10** observed labels, source-published UTC start dates, approximate traffic buckets and three related news items per displayed sample; one provider operation per country, neither cached. No property registration, browser or paid requests. RSS lists are capped and do **not** represent full market keyword volume. Two-country live smoke is gated to M01 integration changes (or explicit manual dispatch) so unrelated future PR commits don't repeatedly poll the feed. CLI: `mcp-trendpulse-cli intelligence trending-now --geo US --execute --format json`; without `--execute` it only plans and never fetches.
 
+- **M01 offline workflow refinement (2026-12-14):** `trending-now --geo US --execute --format signals-json` exports the existing typed observations for direct M02/M14 input; partial feed coverage is retained on exported records, and planned/empty/unavailable reports cannot produce evidence. No provider, cache or quota change. Six focused regression cases initially failed on the missing option, then the M01/M02/M14 suites passed (160 tests). One bounded US RSS operation returned 10 source records, all consumed by the offline research stage with zero further provider operations and no exact search volume or individually observed query claims. Integration remains subject to exact-head CI and review gates.
+
 #### [x] M02 — RapidFuzz keyword normalization, dedup and lexical clusters
 - **Library:** add `rapidfuzz` to core only after reviewing binary wheels/lockfile and Windows Python 3.11–3.14 support.
 - Normalize Unicode, whitespace and punctuation carefully; preserve diacritics, original phrase, market and language. Exact duplicates first, conservative RapidFuzz near-duplicates second. Do not merge semantic synonyms or translations merely because strings look related.
 - **Acceptance:** multilingual regression cases (Slovenian/English and accents), brand names, unrelated lookalikes, stable representative terms, lightweight CPU profiling, no merge across incompatible markets.
 - **M02 implementation in validation:** `intelligence_keywords.py` uses RapidFuzz `fuzz.ratio` only after exact Unicode NFC/casefold and scope grouping. It is strictly offline and capped at 200 validated `TrendSignal` inputs. Strict country/language partitioning, accent-sensitive text, protected programming symbols/negations and all-member matching prevent unsafe merges. Every source's original raw term, source reference and original metric survive; never sum traffic buckets or invent keyword volumes.
-- **CLI:** `intelligence cluster-keywords --input existing-m01-rss.json --format json` (or an array of M00 signals). No API call. Tests include multilingual variants, typos, negation/intent differences, M01 payload, 200-signal CPU benchmark and bounded input sizes.
+- **CLI:** `intelligence cluster-keywords --input existing-m01-rss.json --format json` (or an array of M00 signals or a `signals-json` bundle with exactly the `signals` key). No API call. Tests include multilingual variants, typos, negation/intent differences, M01 payload, 200-signal CPU benchmark and bounded input sizes.
+- **M02 saved RSS input parity:** validate full observed M01 reports using the same evidence extraction as `signals-json`. Preserve incomplete feed coverage; reject planned, failed, empty or contradictory RSS reports without interpreting them as zero demand. No provider, budget or clustering algorithm changes.
 - **VERIFIED COMPLETE on 2026-11-20.** Implementation `0c4ba15ff941e6af3c12c25f0b358ceedbe90ca1` + lock `ca9ca9b8d6f543170903843643e94b5997848088` + corrected fixture `489680bb760ef8e80388593045c8a1dfdb2dabdc` + false-positive guards `0c29f7ccb9f7677622e6e3922b1646b0cf8e9a8e`. Package `rapidfuzz 3.14.6` locked and CI Python 3.11–3.14 wheels supported, `--no-build-package rapidfuzz` protected on 3.14. One-off lock workflow **removed** after generating lock.
 - **Test evidence:** on `0c29f7ccb9f7677622e6e3922b1646b0cf8e9a8e`, **14/14 GitHub Actions workflows successful**, release job **1,937 passed, 10 deselected, 3 warnings**, Ruff clean. Includes conservative exact+one-typo matches, intent changes, source-provenance retention, country/language isolation, Unicode NFC and diacritics, punctuation, C++/C# and brand `OpenAI Codex` vs `OpenAI Code` safeguards, bounded 200-record CPU benchmark, and CLI consuming an M01 RSS-shaped JSON fixture with no network. M02 is an offline algorithm, **not a new provider**: validated M01 US/GB live RSS source from the previous milestone (and user GB real run on 2026-11-20) is its input contract; no additional paid/live API call was necessary.
 - **Output semantics:** all individual raw source measurements and source references remain separate; fuzzy similarity is lexical only, never evidence of demand or semantic equivalence. No GSC/GA4, browsing, scheduler or new infrastructure.
+- **M02 offline text refinement (2026-12-15):** the default cluster preview now counts input records separately by source, metric, unit and coverage, retaining exact market/language boundaries and the original JSON contract. The existing 42-record, seven-source M14 example produced 11 clusters offline, with partial discussion evidence distinct from observed package downloads, pageviews, ranks and impressions. No new source calls or quota operations; integration remains subject to exact-head CI and review gates.
 
 #### [x] M03 — Google Trends official BigQuery dataset (no billing)
 **VERIFIED COMPLETE 2026-11-20.** The
@@ -296,6 +300,18 @@ keyword counts are explicitly period-wide aggregates, **not** inferred
 weekly observations. Empty provider rows are unknown/no_data rather
 than fabricated zero impressions or buyer demand. See
 docs/bing-keyword-research.md and tests/test_mjau_bing_keywords.py.
+
+**2026-12-14 follow-up (pending integration):** Opt-in related-keyword
+`signals-json` exports preserve the inclusive selected-period aggregate,
+seed, exact/broad distinction, source endpoint, market and coverage;
+existing weekly and full JSON outputs are unchanged. M13 abstains from
+aggregate lifecycle inference and M14 does not claim observed/rising queries.
+Local verification: 345 focused tests, Ruff and diff check passed. A single
+bounded configured-provider export for `crochet patterns` (US/en-US,
+2026-10-20 through 2026-11-19, limit 3) emitted six partial signals and six
+offline research groups, zero rising queries and zero additional offline
+provider operations; the collection's cache/network distinction was not
+captured. No quota, credential, release or source-access rules changed.
 
 **Independent real-source acceptance:** A deliberately non-site-related
 keyword, **crochet patterns**, US/en-US, was queried against the
@@ -821,6 +837,12 @@ separately on the exact pushed M11 code commit.
   Unknown leading/trailing source days without provider-declared
   expected window are stated as unverified, not assumed complete.
   Minimum two complete windows: daily 7+7, weekly 4+4, monthly 3+3.
+- **Recent-zero regression:** Earlier measured positives must not be
+  erased by two latest all-zero windows. Report `unconfirmed_change`
+  with an explicit historical-activity explanation and undefined relative
+  change; reserve `no_activity_observed` for entirely zero supplied history.
+  Deterministic daily, weekly and monthly regression cases are covered
+  without provider calls or quota changes.
 - **Conservative heuristics only:** sustained, declining,
   rising_not_acceleration_verified, accelerating after 3 complete
   increasing windows, new_in_observed_window only when ALL prior
@@ -870,6 +892,16 @@ separately on the exact pushed M11 code commit.
   providers/units/markets and no manufactured market demand score.
   Duplicate exact source records collapse deterministically;
   truncated references/families and source gaps are explicit.
+- **M14 offline workflow refinement (2026-12-14):**
+  `intelligence compose-signals --input <file> --input <file>`
+  combines previously exported typed signal bundles without manual JSON
+  edits. The combined files and output stay within 128 KiB, with 1-120
+  original validated records; partial coverage, source metadata and exact
+  duplicates are retained for downstream M14 handling. A deterministic
+  round trip of the existing 42-record, seven-source sample verifies the
+  composed bundle produces the original research report. No new provider
+  request, cache mutation, quota, dependency or hosted catalog change.
+  Integration remains subject to exact-head CI and review gates.
 - **Delivered report keys:** `rising_queries` only after 14 fully
   observed, consecutive, source-attested-query daily points in
   the SAME source normalization batch and same market/scope,

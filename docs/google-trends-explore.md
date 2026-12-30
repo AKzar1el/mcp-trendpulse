@@ -33,6 +33,44 @@ inconsistent market/source is refused. Only `today 3-m` and
 `today 12-m` windows are accepted. No automatic topic harvesting,
 keyword expansion, proxies, or background jobs are added.
 
+The same preview also accepts a saved `--format signals-json` export from
+M01 or M03, without collecting the source again:
+
+```powershell
+uv run --locked mcp-trendpulse-cli intelligence explore-evidence --source-file .\rss-signals.json --format json
+```
+
+An exported bundle must contain 1-25 fully observed, fresh typed signals
+from exactly one of those sources and one country. Mixed-source, mixed-country,
+partial or invalid bundles are refused; the first eligible term in a valid
+bundle is the seed, not a new demand measurement. Preview remains offline;
+`--execute` is still required for the existing capped provider operations.
+
+## Reuse normalized interest offline
+
+When Explore returns usable interest points, export the existing typed
+observations directly for the offline M14 research report:
+
+```powershell
+uv run --locked mcp-trendpulse-cli intelligence explore-evidence --term "AI agents" --country SI --execute --format signals-json --output-file explore-signals.json
+uv run --locked mcp-trendpulse-cli intelligence research-report --input explore-signals.json --format json
+```
+
+The optional `--output-file` saves successful typed evidence as a new BOM-free
+UTF-8 file. Existing destinations and missing parent directories are refused
+before provider operations; unavailable interest creates no output file.
+Without this flag, stdout behavior is unchanged. For redirection, see
+[offline file encoding support](cross-source-research-report.md#run-with-genuine-previously-verified-source-evidence).
+The export contains only normalized interest points, not top/rising related
+query rows. Dates, source, market, normalization scope and explicit index zeros
+are retained. If the interest result is partial (including truncation), each
+exported point carries `coverage_status: partial`. A related-query failure
+does not invalidate independently observed interest; retain the full `json`
+report when you need both operation statuses, omission counts or related rows.
+Preview, empty, malformed or unavailable interest exits nonzero without JSON
+on stdout. No additional provider operation is introduced, and M04 live
+acceptance still requires genuinely observed live evidence.
+
 ## Source and metric meanings
 
 - **Top related queries:** a relative, within-query score (0-100)

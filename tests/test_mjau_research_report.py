@@ -741,6 +741,29 @@ def test_cli_source_selection_text_json_and_unknown_source():
     assert "PRIVATE_MISSING_SOURCE" not in invalid.output
 
 
+@pytest.mark.parametrize("output_format", ["text", "json"])
+def test_cli_source_selection_output_file_preserves_contents(tmp_path, output_format):
+    runner = CliRunner()
+    args = ["intelligence", "research-report", "--input", str(FIXTURE),
+            "--source-id", "npm_package_downloads", "--format", output_format]
+    expected = runner.invoke(cli, args)
+    assert expected.exit_code == 0, expected.output
+    target = tmp_path / "report.txt"
+    result = runner.invoke(cli, [*args, "--output-file", str(target)])
+    assert result.exit_code == 0, result.output
+    assert not result.stdout
+    assert target.read_text(encoding="utf-8") == expected.stdout
+    prior = target.read_bytes()
+    assert runner.invoke(cli, [*args, "--output-file", str(target)]).exit_code != 0
+    assert target.read_bytes() == prior
+    invalid_target = tmp_path / "invalid.txt"
+    invalid = runner.invoke(cli, [*args, "--source-id", "PRIVATE_MISSING_SOURCE",
+                                 "--output-file", str(invalid_target)])
+    assert invalid.exit_code != 0 and not invalid.stdout
+    assert "PRIVATE_MISSING_SOURCE" not in invalid.output
+    assert not invalid_target.exists()
+
+
 def test_qualification_of_relative_interest_does_not_leak_absolute_volume():
     out = synthesize_public_research([record(
         metric="google_trends_normalized_interest",

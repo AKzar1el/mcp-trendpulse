@@ -212,3 +212,68 @@ def test_cli_preview_without_sandbox_or_credentials():
     report = json.loads(result.output)
     assert report["status"] == "planned" and not report["network_performed"]
     assert "international_top_terms" in report["sql"]
+
+
+@pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.parametrize("country, scope_args, scope_suffix", [
+    ("GB", [], ""),
+    ("GB", ["--region-code", "GB-ENG"], "; subdivision GB-ENG"),
+    ("US", ["--dma-id", "501"], "; US DMA 501"),
+])
+def test_cli_rank_bundle_round_trip(monkeypatch, tmp_path, partial, country, scope_args, scope_suffix):
+    rows = [{"term": "Python programming", "best_rank": 4}]
+    if partial:
+        rows.append({"term": "bad rank", "best_rank": 0})
+    client, session = fixture_backend(monkeypatch, rows=rows)
+    discover = bq.discover_sandbox_trends
+    reports = []
+
+    def collect(**kwargs):
+        report = discover(**kwargs, cache=BudgetCache(tmp_path / "cache"))
+        reports.append(report)
+        return report
+
+    monkeypatch.setattr(bq, "discover_sandbox_trends", collect)
+    runner = CliRunner()
+    exported = runner.invoke(cli, [
+        "bigquery-discover", "--country", country, "--kind", "rising",
+        "--project-id", "free-sandbox-123", "--execute", "--format", "signals-json",
+        *scope_args,
+    ])
+    assert exported.exit_code == 0, exported.output
+    expected = dict(reports[0]["signals"][0])
+    expected["sampling_scope"] += scope_suffix
+    if partial:
+        expected["coverage_status"] = "partial"
+    assert json.loads(exported.output) == {"signals": [expected]}
+    assert expected["value"] == 4 and expected["metric_unit"] == "rank"
+    assert not expected["provenance"]["is_observed_search_query"]
+    path = tmp_path / "bigquery-signals.json"
+    path.write_text(exported.output, encoding="utf-8")
+    research = runner.invoke(cli, [
+        "intelligence", "research-report", "--input", str(path), "--format", "json",
+    ])
+    assert research.exit_code == 0, research.output
+    report = json.loads(research.output)
+    assert report["input_signal_records"] == 1
+    assert report["source_provider_operations"] == 0
+    assert report["observed_query_candidates"] == []
+    assert report["search_volume_estimate"] is None
+    assert report["country_language_interest"][0]["sampling_scope"] == expected["sampling_scope"]
+    gaps = [gap for gap in report["data_gaps"] if gap["kind"] == "source_coverage"]
+    assert bool(gaps) is partial
+    assert len(client.jobs) == 2 and len(session.calls) == 1
+
+
+@pytest.mark.parametrize("execute, expected_error", [
+    (False, "requires --execute"), (True, "unavailable"),
+])
+def test_cli_rank_bundle_refuses_non_evidence(monkeypatch, execute, expected_error):
+    monkeypatch.setattr(bq, "_google_client", lambda _: pytest.fail("must not load cloud auth"))
+    args = ["bigquery-discover", "--country", "GB", "--format", "signals-json"]
+    if execute:
+        args.append("--execute")
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code != 0
+    assert expected_error in result.output
+    assert '"signals"' not in result.output

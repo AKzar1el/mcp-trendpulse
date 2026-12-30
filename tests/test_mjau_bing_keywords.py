@@ -438,3 +438,145 @@ def test_cli_preview_offline_and_rejects_invalid_scope(monkeypatch):
     ])
     assert bad.exit_code != 0
     assert "invalid" in bad.output.lower()
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_cli_stats_signal_bundle_consumed_offline(tmp_path, monkeypatch, partial):
+    rows = [stat(exact=0, broad=220)]
+    if partial:
+        rows.append({"Query": "invalid"})
+    client = Fetcher(data={"d": rows})
+    original = bing.discover_bing_keyword
+    reports = []
+
+    def collect(**kwargs):
+        report = original(**kwargs, cache=BudgetCache(tmp_path / "cache"),
+                          api_key=KEY, fetcher=client, observed_at=NOW)
+        reports.append(report)
+        return report
+
+    monkeypatch.setattr(bing, "discover_bing_keyword", collect)
+    runner = CliRunner()
+    result = runner.invoke(cli, [
+        "intelligence", "bing-keywords", "--term", "crochet patterns",
+        "--country", "US", "--language", "en-US", "--execute",
+        "--format", "signals-json",
+    ])
+    assert result.exit_code == 0, result.output
+    expected = reports[0]["signals"]
+    if partial:
+        expected = [{**s, "coverage_status": "partial"} for s in expected]
+    assert json.loads(result.output) == {"signals": expected}
+    assert len(expected) == 2
+    assert {s["value"] for s in expected} == {0, 220}
+    assert KEY not in result.output
+    path = tmp_path / "bing-signals.json"
+    path.write_text(result.output, encoding="utf-8")
+    offline = runner.invoke(cli, [
+        "intelligence", "research-report", "--input", str(path), "--format", "json",
+    ])
+    assert offline.exit_code == 0, offline.output
+    report = json.loads(offline.output)
+    assert report["input_signal_records"] == 2
+    assert report["source_provider_operations"] == 0
+    assert report["observed_query_candidates"] == []
+    assert report["rising_queries"] == []
+    assert len(report["country_language_interest"]) == 2
+    assert len(client.calls) == 1
+
+
+@pytest.mark.parametrize("extra, message", [
+    ([], "requires --execute"),
+    (["--kind", "related"], "requires --execute"),
+])
+def test_cli_stats_bundle_refuses_unsupported_mode_before_collection(monkeypatch, extra, message):
+    monkeypatch.setattr(bing, "discover_bing_keyword", lambda **_: pytest.fail("must not collect"))
+    result = CliRunner().invoke(cli, [
+        "intelligence", "bing-keywords", "--term", "crochet patterns",
+        "--country", "US", "--language", "en-US", "--format", "signals-json", *extra,
+    ])
+    assert result.exit_code != 0
+    assert message in result.output
+    assert '"signals"' not in result.output
+
+
+@pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.parametrize("save_file", [False, True])
+def test_cli_related_aggregate_export_reuses_cache_and_abstains_from_growth(tmp_path, monkeypatch, partial, save_file):
+    rows = [related("crochet blanket", 0, 4), related("crochet tutorials", 8, 24)]
+    if partial:
+        rows.append({"Query": "invalid"})
+    client = Fetcher(data={"d": rows})
+    original = bing.discover_bing_keyword
+
+    def collect(**kwargs):
+        return original(**kwargs, cache=BudgetCache(tmp_path / "cache"),
+                        api_key=KEY, fetcher=client, observed_at=NOW)
+
+    monkeypatch.setattr(bing, "discover_bing_keyword", collect)
+    runner = CliRunner()
+    args = ["intelligence", "bing-keywords", "--term", "crochet patterns",
+            "--country", "US", "--language", "en-US", "--kind", "related",
+            "--start-date", "2026-10-25", "--end-date", "2026-11-18", "--execute"]
+    full = runner.invoke(cli, [*args, "--format", "json"])
+    assert full.exit_code == 0, full.output
+    assert json.loads(full.output)["signals"] == []  # Existing full-report contract.
+    path = tmp_path / "related-signals.json"
+    options = ["--output-file", str(path)] if save_file else []
+    result = runner.invoke(cli, [*args, "--format", "signals-json", *options])
+    assert result.exit_code == 0, result.output
+    if save_file:
+        assert not result.stdout
+        signals = json.loads(path.read_bytes().decode("utf-8"))["signals"]
+    else:
+        signals = json.loads(result.stdout)["signals"]
+        path.write_text(result.stdout, encoding="utf-8")
+    assert len(signals) == 4
+    assert {s["value"] for s in signals} == {0, 4, 8, 24}
+    assert {s["coverage_status"] for s in signals} == {"partial" if partial else "observed"}
+    assert all(s["period"] == {
+        "granularity": "selected_period_aggregate",
+        "start_date": "2026-10-25", "end_date": "2026-11-18",
+    } for s in signals)
+    assert all(s["source_url"] == bing.ENDPOINTS["related"] for s in signals)
+    assert all(s["observed_at"] == "2026-11-20T12:00:00Z" for s in signals)
+    assert all(s["country"] == "US" and s["language"] == "en-US" for s in signals)
+    assert all("seed: crochet patterns" in s["sampling_scope"] for s in signals)
+    assert {s["provenance"]["sampling_basis"] for s in signals} == {
+        "bing_related_exact_query_impressions", "bing_related_broad_query_impressions",
+    }
+    assert all(not s["provenance"]["is_observed_search_query"] for s in signals)
+    assert KEY not in path.read_text(encoding="utf-8")
+    original_bytes = path.read_bytes()
+    assert runner.invoke(cli, [*args, "--format", "signals-json", "--output-file", str(path)]).exit_code != 0
+    assert path.read_bytes() == original_bytes
+    offline = runner.invoke(cli, [
+        "intelligence", "research-report", "--input", str(path), "--format", "json",
+    ])
+    assert offline.exit_code == 0, offline.output
+    report = json.loads(offline.output)
+    assert report["input_signal_records"] == 4
+    assert report["source_provider_operations"] == 0
+    assert len(report["country_language_interest"]) == 4
+    assert report["observed_query_candidates"] == report["rising_queries"] == []
+    history = runner.invoke(cli, [
+        "intelligence", "lifecycle", "--input", str(path), "--format", "json",
+    ])
+    assert history.exit_code == 0, history.output
+    series = json.loads(history.output)["series"]
+    assert len(series) == 4
+    assert all(s["status"] == "unsupported_granularity" and s["comparison"] is None for s in series)
+    assert len(client.calls) == 1
+
+
+@pytest.mark.parametrize("status", ["no_data", "authentication_required", "provider_rate_limited"])
+@pytest.mark.parametrize("kind", ["stats", "related"])
+def test_cli_stats_bundle_refuses_missing_evidence(monkeypatch, status, kind):
+    monkeypatch.setattr(bing, "discover_bing_keyword", lambda **_: {"status": status, "signals": []})
+    result = CliRunner().invoke(cli, [
+        "intelligence", "bing-keywords", "--term", "crochet patterns",
+        "--country", "US", "--language", "en-US", "--kind", kind, "--execute", "--format", "signals-json",
+    ])
+    assert result.exit_code != 0
+    assert status in result.output
+    assert '"signals"' not in result.output
