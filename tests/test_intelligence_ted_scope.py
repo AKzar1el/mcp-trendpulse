@@ -1,6 +1,8 @@
 """Scope descriptions must stay TED-attributed without inventing lot joins."""
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 import pytest
 
 from mcp_trendpulse import intelligence_discovery as discovery
@@ -150,7 +152,9 @@ def test_scope_plan_and_source_budget_no_mutation_or_network(monkeypatch):
 
 
 def test_seedless_live_pipeline_uses_only_one_explicit_source_scope_extra(monkeypatch):
-    today = __import__("datetime").date.today().isoformat()
+    run_date = date.today()
+    today = run_date.isoformat()
+    deadline = (run_date + timedelta(days=21)).isoformat()
     urls = []
     def fake_collect(plan, **kw):
         urls.append(plan.body["query"] if plan.source == "ted" else plan.source)
@@ -172,7 +176,7 @@ def test_seedless_live_pipeline_uses_only_one_explicit_source_scope_extra(monkey
                     "buyer-name": {"eng": ["Public authority"]},
                     "notice-type": "cn-standard",
                     "main-classification-proc": "72000000",
-                    "deadline-receipt-tender-date-lot": "2026-12-21",
+                    "deadline-receipt-tender-date-lot": deadline,
                 }], "record_count": 1}}
     monkeypatch.setattr(discovery, "collect", fake_collect)
     monkeypatch.setattr(scope, "collect", fake_collect)

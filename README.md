@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/badge/Python-3.11.5%2B-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![mcp-trendpulse MCP server](https://glama.ai/mcp/servers/AKzar1el/mcp-trendpulse/badges/score.svg)](https://glama.ai/mcp/servers/AKzar1el/mcp-trendpulse)
-[![MCPVault: verified](https://mcpvault.io/badge/mcp-trendpulse.svg)](https://mcpvault.io/servers/mcp-trendpulse/health?utm_source=external_badge&utm_medium=referral&utm_campaign=mcp_health_report)
+[![PyPI version](https://img.shields.io/pypi/v/mcp-trendpulse.svg)](https://pypi.org/project/mcp-trendpulse/)
 
 **TrendPulse** is a Python Model Context Protocol (MCP) server for researching current news and search-interest trends. It combines Google News discovery and article extraction with Google Trends analysis so MCP clients can inspect what is trending, compare keyword momentum, explore related demand, and add current-news context to research workflows.
 
@@ -13,6 +13,10 @@ The project currently ships as a **community/self-hosted MCP server** and also c
 > **Project status:** the local/community server is usable today. The DigestSEO-hosted MCP and public OpenAI plugin are not released yet and should not be treated as available endpoints.
 
 Engineering context: TrendPulse is part of the [DigestSEO](https://digestseo.com/) MCP ecosystem. It complements [mcp-gsc](https://digestseo.com/gsc-mcp/) for Google Search Console data, [mcp-geo](https://digestseo.com/geo-mcp/) for AI visibility, and [mcp-web-validator](https://digestseo.com/validator-mcp/) for technical web validation. The broader architecture is documented in the [DigestSEO MCP Suite engineering case study](https://tomiseregi.si/projects/digestseo-mcp-suite).
+
+**Start here:** [Install from PyPI](#installation) · [Configure an MCP client](#client-configuration) · [Tool reference](#mcp-tools) · [Command-line usage](#cli) · [Troubleshooting and provider limits](docs/operations.md).
+
+The PyPI badge identifies the published package. Source-checkout-only features are marked separately below.
 
 ## What TrendPulse can do
 
@@ -549,6 +553,9 @@ For a saved bundle, use `intelligence research-report --input FILE`
 `intelligence lifecycle --input FILE` (1-500; comparable dated history only).
 Each accepts a bounded file of at most 128 KiB. These are offline analysis
 paths, not new provider calls or forecasts; source metrics must stay separate.
+For `intelligence lifecycle`, use `--format json --output-file lifecycle.json`
+or `--format text --output-file lifecycle.txt` to preserve the offline report
+as a new UTF-8 file without shell redirection or overwriting saved evidence.
 See the [cross-source report](docs/cross-source-research-report.md) and
 [historical lifecycle](docs/historical-momentum-lifecycle.md) for interpretation
 and coverage limits. This documents the source checkout, not a new PyPI release.

@@ -2170,7 +2170,9 @@ def intelligence_stackexchange_questions(tag, term, days, limit, execute, output
     help="Local JSON containing 1-500 strictly typed M00 historical signals.")
 @click.option("--format", "output_format", default="text", show_default=True,
               type=click.Choice(["text", "json"]))
-def intelligence_lifecycle(input_file, output_format):
+@click.option("--output-file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Save the offline report to a new UTF-8 file; never overwrite existing files.")
+def intelligence_lifecycle(input_file, output_format, output_file):
     """M13: offline aligned-source history, conservative lifecycle heuristics."""
     from mcp_trendpulse.intelligence_lifecycle import (
         MAX_INPUT_BYTES, analyze_lifecycle, format_lifecycle_report,
@@ -2187,10 +2189,13 @@ def intelligence_lifecycle(input_file, output_format):
             "Invalid, unsafe, or oversized offline historical signal JSON"
         ) from None
 
-    if output_format == "json":
-        click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
+    rendered = (json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True)
+                if output_format == "json" else format_lifecycle_report(report))
+    if output_file is None:
+        click.echo(rendered)
     else:
-        click.echo(format_lifecycle_report(report))
+        _save_new_brief_report(output_file, rendered + "\n", kind=output_format,
+                               label="Offline lifecycle report")
 
 
 @intelligence.command("research-report")
