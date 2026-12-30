@@ -314,6 +314,34 @@ def _to_signals(
     return signals
 
 
+def export_related_signals(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Export validated related-keyword rows without inventing weekly observations."""
+    if report["kind"] != "related" or report["status"] not in {"observed", "observed_partial"}:
+        return []
+    period = SignalPeriod(**report["period"])
+    coverage = "partial" if report["status"] == "observed_partial" else "observed"
+    signals = []
+    for row in report["records"]:
+        for variant in ("exact", "broad"):
+            signal = TrendSignal(
+                source_id=BING_BUDGET_ID, source_url=ENDPOINTS["related"],
+                observed_at=report["observed_at"], country=report["country"],
+                language=report["language"], raw_term=row["query"],
+                normalized_term=row["query"].casefold(),
+                metric_type="bing_keyword_impressions", metric_unit="impressions",
+                period=period, value=row[f"{variant}_impressions"],
+                sampling_scope=f"Bing related {variant}-match aggregate for seed: {report['query']}",
+                coverage_status=coverage,
+                provenance=SignalProvenance(
+                    method="official_api",
+                    sampling_basis=f"bing_related_{variant}_query_impressions",
+                    is_observed_search_query=False,
+                ),
+            )
+            signals.append(signal.model_dump(mode="json"))
+    return signals
+
+
 def _fetch_json(endpoint: str, params: dict[str, str]) -> tuple[int, Any]:
     """Single fixed-host TLS request; no redirects, proxies, or raw URL logs."""
     import requests

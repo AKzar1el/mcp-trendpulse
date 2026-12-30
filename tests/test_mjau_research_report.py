@@ -721,6 +721,85 @@ def test_cli_error_does_not_echo_sensitive_payload_or_oversized_file(tmp_path):
     assert "SUPER_PRIVATE_SECRET" not in invalid.output
 
 
+def test_source_selection_matches_explicit_subset_and_preserves_input_counts():
+    payload = json.loads(FIXTURE.read_text("utf-8"))
+    rows = payload["signals"] if isinstance(payload, dict) else payload
+    ids = ("pypi_package_downloads", "npm_package_downloads")
+    subset = [row for row in rows if row["source_id"] in ids]
+    filtered = synthesize_public_research(payload, source_ids=ids + ids[:1])
+    selection = filtered.pop("input_selection")
+    assert selection == {
+        "source_ids": sorted(ids),
+        "supplied_signal_records": len(rows),
+        "excluded_signal_records": len(rows) - len(subset),
+    }
+    assert filtered == synthesize_public_research(subset)
+    assert filtered["input_signal_records"] == 14
+    assert filtered["source_provider_operations"] == 0
+    assert "input_selection" not in synthesize_public_research(payload)
+
+
+def test_source_selection_counts_duplicates_only_within_selected_rows():
+    selected = record()
+    omitted = record(metric="npm_package_downloads")
+    report = synthesize_public_research(
+        [selected, selected, omitted, omitted], source_ids=(selected["source_id"],),
+    )
+    assert report["input_signal_records"] == 2
+    assert report["deduplicated_source_records"] == 1
+    assert report["exact_input_duplicates_collapsed"] == 1
+    assert report["input_selection"]["excluded_signal_records"] == 2
+
+
+def test_source_selection_validates_even_excluded_rows():
+    selected = record()
+    omitted = record(metric="npm_package_downloads")
+    omitted["source_url"] = "https://localhost/private"
+    with pytest.raises(ValueError):
+        synthesize_public_research([selected, omitted], source_ids=(selected["source_id"],))
+
+
+def test_cli_source_selection_text_json_and_unknown_source():
+    runner = CliRunner()
+    args = ["intelligence", "research-report", "--input", str(FIXTURE),
+            "--source-id", "npm_package_downloads"]
+    result = runner.invoke(cli, args + ["--format", "json"])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    assert report["input_signal_records"] == 7
+    assert report["input_selection"]["excluded_signal_records"] == 35
+    human = runner.invoke(cli, args)
+    assert human.exit_code == 0, human.output
+    assert "Selected sources: npm_package_downloads" in human.output
+    assert "35 of 42" in human.output
+    invalid = runner.invoke(cli, args + ["--source-id", "PRIVATE_MISSING_SOURCE"])
+    assert invalid.exit_code == 1
+    assert "PRIVATE_MISSING_SOURCE" not in invalid.output
+
+
+@pytest.mark.parametrize("output_format", ["text", "json"])
+def test_cli_source_selection_output_file_preserves_contents(tmp_path, output_format):
+    runner = CliRunner()
+    args = ["intelligence", "research-report", "--input", str(FIXTURE),
+            "--source-id", "npm_package_downloads", "--format", output_format]
+    expected = runner.invoke(cli, args)
+    assert expected.exit_code == 0, expected.output
+    target = tmp_path / "report.txt"
+    result = runner.invoke(cli, [*args, "--output-file", str(target)])
+    assert result.exit_code == 0, result.output
+    assert not result.stdout
+    assert target.read_text(encoding="utf-8") == expected.stdout
+    prior = target.read_bytes()
+    assert runner.invoke(cli, [*args, "--output-file", str(target)]).exit_code != 0
+    assert target.read_bytes() == prior
+    invalid_target = tmp_path / "invalid.txt"
+    invalid = runner.invoke(cli, [*args, "--source-id", "PRIVATE_MISSING_SOURCE",
+                                 "--output-file", str(invalid_target)])
+    assert invalid.exit_code != 0 and not invalid.stdout
+    assert "PRIVATE_MISSING_SOURCE" not in invalid.output
+    assert not invalid_target.exists()
+
+
 def test_qualification_of_relative_interest_does_not_leak_absolute_volume():
     out = synthesize_public_research([record(
         metric="google_trends_normalized_interest",
@@ -899,6 +978,41 @@ def test_m14_review_text_rise_preview_includes_scope_window_and_source_ids():
     assert rise["source_id"] in text
     assert rise["source_reference_ids"][0] in text
     assert "NOT absolute demand" in text
+    assert "country=US; language=en" in text
+
+
+def test_text_groups_distinguish_market_language_periods_and_partial_coverage():
+    report = synthesize_public_research([
+        record(country="US", language="en", record_id="us-1"),
+        record(country="US", language="en", record_id="us-2",
+               day=START + timedelta(days=2), status="partial"),
+        record(country="GB", language="en", record_id="gb-1"),
+        record(country=None, language=None, record_id="unknown-1"),
+    ])
+    text = format_public_research(report)
+    us = next(line for line in text.splitlines() if "country=US; language=en" in line)
+    gb = next(line for line in text.splitlines() if "country=GB; language=en" in line)
+    unknown = next(
+        line for line in text.splitlines()
+        if "country=unspecified; language=unspecified" in line
+    )
+    assert "period starts=2026-11-01..2026-11-03" in us
+    assert "coverage=contains non-observed rows" in us
+    assert "2 sampled source rows" in us
+    assert "period starts=2026-11-01..2026-11-01" in gb
+    assert "coverage=all supplied rows observed" in gb
+    assert "coverage=all supplied rows observed" in unknown
+    assert "worldwide" not in unknown
+
+
+def test_text_group_preview_reports_actual_displayed_count():
+    report = synthesize_public_research([
+        record(term=f"topic {i}", record_id=f"topic-{i}") for i in range(10)
+    ])
+    text = format_public_research(report)
+    assert "Public attention proxies: 10 source/term groups (8 previewed)" in text
+    assert text.count("period starts=") == 8
+    assert "more groups appear in JSON preview" in text
 
 
 def test_m14_review_text_rise_preview_is_bounded_at_four():

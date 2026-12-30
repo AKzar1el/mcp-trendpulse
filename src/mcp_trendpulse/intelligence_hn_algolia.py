@@ -356,9 +356,17 @@ def _summary(records: list[dict[str, Any]], tag: str) -> dict[str, Any]:
 
 def _story_signals(
     *, records: list[dict[str, Any]], query: str,
-    observed: datetime,
+    observed: datetime, tag: str, limit: int, window: dict[str, Any],
 ) -> list[dict[str, Any]]:
     counts = Counter(r["utc_day"] for r in records)
+    # Keep overlapping story subsets and distinct request windows separate
+    # when the typed signals are detached from their full provider report.
+    scope = (
+        "Unique matching HN story IDs on bounded first Algolia page; "
+        f"tag={tag}; limit={limit}; UTC epoch window "
+        f"[{window['start_epoch_inclusive']},{window['end_epoch_exclusive']}); "
+        "not total HN activity"
+    )
     return [
         TrendSignal(
             source_id=SOURCE_ID, source_url=URL, observed_at=observed,
@@ -369,10 +377,7 @@ def _story_signals(
                 start_date=day, end_date=day, granularity="daily",
             ),
             value=total, coverage_status="partial",
-            sampling_scope=(
-                "Unique matching HN story IDs on bounded first Algolia "
-                "search-by-date page; not total HN activity"
-            ),
+            sampling_scope=scope,
             provenance=SignalProvenance(
                 method="public_api",
                 sampling_basis="first_page_search_match_unique_story_id_per_utc_day",
@@ -472,6 +477,7 @@ def discover_hn_discussions(
             if tag != "comment":
                 result["signals"] = _story_signals(
                     records=parsed["records"], query=query, observed=observed_original,
+                    tag=tag, limit=limit, window=window,
                 )
             return result
         if store.blocked(SOURCE_ID):
@@ -513,6 +519,7 @@ def discover_hn_discussions(
         if tag != "comment":
             result["signals"] = _story_signals(
                 records=parsed["records"], query=query, observed=observed,
+                tag=tag, limit=limit, window=window,
             )
         try:
             store.save(key, {

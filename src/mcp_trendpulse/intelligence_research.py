@@ -79,6 +79,24 @@ def _checked_signal(raw: Any) -> TrendSignal:
     return signal
 
 
+def compose_research_signals(payloads: list[Any]) -> dict[str, Any]:
+    """Compose strict M14 inputs without rewriting, deduplicating or measuring them."""
+    records: list[Any] = []
+    for payload in payloads:
+        if isinstance(payload, dict) and set(payload) == {"signals"}:
+            payload = payload["signals"]
+        if not isinstance(payload, list) or not payload:
+            raise ValueError("Expected a nonempty list of typed signals")
+        if len(records) + len(payload) > MAX_INPUT_SIGNALS:
+            raise ValueError("Combined source signal count exceeds limit")
+        for row in payload:
+            _checked_signal(row)
+        records.extend(payload)
+    if not records:
+        raise ValueError("No source signals")
+    return {"signals": records}
+
+
 def _identity(s: TrendSignal) -> tuple[Any, ...]:
     """Independent evidence record identity, not a customer/source count."""
     return (
@@ -487,7 +505,13 @@ def _validation_action(
     }
 
 
-def synthesize_public_research(payload: Any) -> dict[str, Any]:
+class SourceSelectionError(ValueError):
+    """The requested source IDs are absent from validated input evidence."""
+
+
+def synthesize_public_research(
+    payload: Any, *, source_ids: tuple[str, ...] = (),
+) -> dict[str, Any]:
     """Build a no-network, source-auditable research report from M00 signals."""
     if isinstance(payload, list):
         raw = payload
@@ -511,6 +535,18 @@ def synthesize_public_research(payload: Any) -> dict[str, Any]:
     source_records = sorted(
         [_checked_signal(row) for row in raw], key=_sortkey,
     )
+    selection = {}
+    if source_ids:
+        selected = set(source_ids)
+        if not selected <= {record.source_id for record in source_records}:
+            raise SourceSelectionError("Requested source IDs not present in validated input")
+        # Validate every supplied observation before excluding any of them.
+        source_records = [record for record in source_records if record.source_id in selected]
+        selection["input_selection"] = {
+            "source_ids": sorted(selected),
+            "supplied_signal_records": len(raw),
+            "excluded_signal_records": len(raw) - len(source_records),
+        }
     unique: dict[tuple[Any, ...], TrendSignal] = {}
     for record in source_records:
         unique.setdefault(_identity(record), record)
@@ -702,9 +738,10 @@ def synthesize_public_research(payload: Any) -> dict[str, Any]:
         "paid_services_used": False,
         "site_property_required": False,
         "new_background_automation_created": False,
-        "input_signal_records": len(raw),
+        "input_signal_records": len(source_records),
         "deduplicated_source_records": len(records),
-        "exact_input_duplicates_collapsed": len(raw) - len(records),
+        "exact_input_duplicates_collapsed": len(source_records) - len(records),
+        **selection,
         "source_metric_values_aggregated": False,
         "semantic_equivalence_or_causality_verified": False,
         "market_demand_score": None,
@@ -774,13 +811,21 @@ def format_public_research(report: dict[str, Any]) -> str:
         f" ({len(report['observed_query_candidates'])} previewed)",
         f"Lexical keyword families: {len(report['keyword_families'])}",
     ]
+    if selection := report.get("input_selection"):
+        lines.insert(2, (
+            f"Selected sources: {', '.join(selection['source_ids'])} "
+            f"({selection['excluded_signal_records']} of {selection['supplied_signal_records']} "
+            "supplied records excluded)"
+        ))
     for rise in report["rising_queries"][:4]:
         first = f"{rise['first_window_start']}..{rise['first_window_end']}"
         second = f"{rise['second_window_start']}..{rise['second_window_end']}"
         reference_sample = ", ".join(rise["source_reference_ids"][:2])
         lines.append(
             f"- {rise['term']} | {rise['source_id']}: {rise['metric_type']} "
-            f"({rise['metric_unit']}) | {first} vs {second} "
+            f"({rise['metric_unit']}) | "
+            f"country={rise['country'] or 'unspecified'}; "
+            f"language={rise['language'] or 'unspecified'} | {first} vs {second} "
             f"| source-specific {rise['source_specific_change_pct']:+.2f}% "
             f"| sampled evidence IDs: {reference_sample} "
             "| NOT absolute demand"
@@ -796,12 +841,20 @@ def format_public_research(report: dict[str, Any]) -> str:
         groups = report[key]
         lines.append(
             f"{title}: {report['source_group_totals'][key]} source/term groups "
-            f"({len(groups)} previewed)"
+            f"({min(len(groups), 8)} previewed)"
         )
         for item in groups[:8]:
+            coverage = (
+                "contains non-observed rows" if item["source_coverage_partial_or_unavailable"]
+                else "all supplied rows observed"
+            )
             lines.append(
                 f"- {item['term']} | {item['source_id']}:"
                 f"{item['metric_type']} ({item['metric_unit']}) | "
+                f"country={item['country'] or 'unspecified'}; "
+                f"language={item['language'] or 'unspecified'} | "
+                f"period starts={item['first_source_period']}..{item['last_source_period']} | "
+                f"coverage={coverage} | "
                 f"{item['source_records_in_supplied_sample']} sampled source rows "
                 f"| {item['source_url']}"
             )
