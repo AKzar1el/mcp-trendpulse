@@ -10,7 +10,7 @@ from click.testing import CliRunner
 from mcp_trendpulse.cli import cli
 from mcp_trendpulse.intelligence_phrases import (
     MAX_INPUT_RECORDS, MAX_OUTPUT_TERMS, _intent, _title_phrases,
-    extract_phrase_hypotheses,
+    extract_phrase_hypotheses, format_phrase_hypotheses,
 )
 from mcp_trendpulse.intelligence_signal import (
     SignalPeriod, SignalProvenance, TrendSignal,
@@ -462,6 +462,12 @@ def test_observed_source_query_survives_hypothesis_output_truncation():
     assert report["observed_query_terms"][0]["phrase"] == (
         "observed source query keeps priority"
     )
+    text = format_phrase_hypotheses(report)
+    generated_count = len(report["generated_phrase_hypotheses"])
+    dropped_count = report["candidates_dropped_by_output_cap"]
+    assert f"Candidates omitted by output cap: {dropped_count}" in text
+    assert f"Generated phrase hypotheses (showing 12 of {generated_count} retained):" in text
+    assert f"{generated_count - 12} more retained candidates in JSON output" in text
 
 
 def test_offline_cli_json_and_text_modes(tmp_path):
@@ -489,6 +495,36 @@ def test_offline_cli_json_and_text_modes(tmp_path):
     assert text.exit_code == 0
     assert "OFFLINE MULTILINGUAL" in text.output
     assert "Generated phrase hypotheses" in text.output
+
+
+def test_text_preview_distinguishes_evidence_limits_and_intent_cues(tmp_path):
+    path = tmp_path / "evidence.json"
+    path.write_text(json.dumps([
+        signal("free API timeout"),
+        signal("unavailable query", status="unavailable"),
+        title("unsupported language", lang="ja"),
+        note("free API timeout"),
+    ]), encoding="utf-8")
+    result = CliRunner().invoke(cli, [
+        "intelligence", "phrase-hypotheses", "--input", str(path),
+    ])
+    assert result.exit_code == 0, result.output
+    assert "Unavailable/no-data signals skipped: 1" in result.output
+    assert "Unsupported-language titles/notes skipped: 1" in result.output
+    assert "Candidates omitted by output cap: 0" in result.output
+    assert "Source-attested observed queries (showing 1 of 1 retained):" in result.output
+    assert "commercial: free" in result.output
+    assert "problem: timeout" in result.output
+    assert "1 supplied evidence reference(s)" in result.output
+    assert "Source topics (NOT observed queries) (showing 0 of 0 retained):" in result.output
+    assert "None among retained candidates" in result.output
+
+
+def test_text_preview_unknown_intent_explains_abstention():
+    report = extract_phrase_hypotheses([signal("agent tools", lang="ja")])
+    text = format_phrase_hypotheses(report)
+    assert "No supported intent lexicon for this language; abstaining." in text
+    assert "Source-attested observed queries (showing 1 of 1 retained):" in text
 
 
 def test_offline_cli_oversized_and_sensitive_invalid_input_redacted(tmp_path):
