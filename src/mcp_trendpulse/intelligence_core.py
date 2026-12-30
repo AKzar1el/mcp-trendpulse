@@ -93,7 +93,9 @@ def _modules():
     from mcp_trendpulse import intelligence_commercial as second
     from mcp_trendpulse import intelligence_specialized as third
 
-    return verified, first, second, third
+    from mcp_trendpulse import intelligence_federal_register as regulatory
+
+    return verified, first, second, third, regulatory
 
 
 def source_catalog() -> list[dict[str, Any]]:
@@ -125,6 +127,10 @@ def plan_source(source: str, *, keyword: str = "", company: str = "",
         raise IntelligenceError("Seedless discovery is supported only for OpenAlex works")
     if discover and lookback_days is None:
         raise IntelligenceError("Discovery requires a bounded 7-90 day lookback")
+    if source == "federal_register":
+        from mcp_trendpulse.intelligence_federal_register import validate_topic
+
+        keyword = validate_topic(keyword)
     params = {
         "discover": discover,
         "lookback_days": lookback_days,
@@ -188,6 +194,7 @@ _HOSTS = frozenset({
     "ops.epo.org", "cordis.europa.eu",
     "data.gdeltproject.org",
     "stac.opensearch.dataspace.copernicus.eu",
+    "www.federalregister.gov",
 })
 
 
@@ -465,6 +472,8 @@ def _collect_under_lock(
                 if plan.source == "github_issues"
                 else _bounded_openalex_topic_groups(payload)
                 if _is_openalex_topic_group_plan(plan)
+                else {"results": observations["sample"]}
+                if plan.source == "federal_register"
                 else _bound_payload(payload)
             )
     except UnexpectedSourceShape as exc:
