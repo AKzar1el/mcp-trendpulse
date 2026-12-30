@@ -41,7 +41,7 @@ signal bundle and then run the offline report (in a UTF-8 shell such as
 PowerShell 7 or Bash; continue only if the export succeeds):
 
 ```powershell
-uv run --locked mcp-trendpulse-cli intelligence bing-keywords --term "crochet patterns" --country US --language en-US --kind stats --limit 6 --execute --format signals-json > bing-signals.json
+uv run --locked mcp-trendpulse-cli intelligence bing-keywords --term "crochet patterns" --country US --language en-US --kind stats --limit 6 --execute --format signals-json --output-file bing-signals.json
 uv run --locked mcp-trendpulse-cli intelligence research-report --input bing-signals.json --format text
 ```
 
@@ -53,7 +53,7 @@ planned, unavailable, and empty results cannot produce evidence.
 Related-keyword evidence can also be exported directly:
 
 ```powershell
-uv run --locked mcp-trendpulse-cli intelligence bing-keywords --term "crochet patterns" --country US --language en-US --kind related --start-date 2026-10-20 --end-date 2026-11-19 --limit 6 --execute --format signals-json > bing-related-signals.json
+uv run --locked mcp-trendpulse-cli intelligence bing-keywords --term "crochet patterns" --country US --language en-US --kind related --start-date 2026-10-20 --end-date 2026-11-19 --limit 6 --execute --format signals-json --output-file bing-related-signals.json
 uv run --locked mcp-trendpulse-cli intelligence research-report --input bing-related-signals.json --format json
 ```
 

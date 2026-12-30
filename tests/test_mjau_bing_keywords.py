@@ -501,7 +501,8 @@ def test_cli_stats_bundle_refuses_unsupported_mode_before_collection(monkeypatch
 
 
 @pytest.mark.parametrize("partial", [False, True])
-def test_cli_related_aggregate_export_reuses_cache_and_abstains_from_growth(tmp_path, monkeypatch, partial):
+@pytest.mark.parametrize("save_file", [False, True])
+def test_cli_related_aggregate_export_reuses_cache_and_abstains_from_growth(tmp_path, monkeypatch, partial, save_file):
     rows = [related("crochet blanket", 0, 4), related("crochet tutorials", 8, 24)]
     if partial:
         rows.append({"Query": "invalid"})
@@ -520,9 +521,16 @@ def test_cli_related_aggregate_export_reuses_cache_and_abstains_from_growth(tmp_
     full = runner.invoke(cli, [*args, "--format", "json"])
     assert full.exit_code == 0, full.output
     assert json.loads(full.output)["signals"] == []  # Existing full-report contract.
-    result = runner.invoke(cli, [*args, "--format", "signals-json"])
+    path = tmp_path / "related-signals.json"
+    options = ["--output-file", str(path)] if save_file else []
+    result = runner.invoke(cli, [*args, "--format", "signals-json", *options])
     assert result.exit_code == 0, result.output
-    signals = json.loads(result.output)["signals"]
+    if save_file:
+        assert not result.stdout
+        signals = json.loads(path.read_bytes().decode("utf-8"))["signals"]
+    else:
+        signals = json.loads(result.stdout)["signals"]
+        path.write_text(result.stdout, encoding="utf-8")
     assert len(signals) == 4
     assert {s["value"] for s in signals} == {0, 4, 8, 24}
     assert {s["coverage_status"] for s in signals} == {"partial" if partial else "observed"}
@@ -538,9 +546,10 @@ def test_cli_related_aggregate_export_reuses_cache_and_abstains_from_growth(tmp_
         "bing_related_exact_query_impressions", "bing_related_broad_query_impressions",
     }
     assert all(not s["provenance"]["is_observed_search_query"] for s in signals)
-    assert KEY not in result.output
-    path = tmp_path / "related-signals.json"
-    path.write_text(result.output, encoding="utf-8")
+    assert KEY not in path.read_text(encoding="utf-8")
+    original_bytes = path.read_bytes()
+    assert runner.invoke(cli, [*args, "--format", "signals-json", "--output-file", str(path)]).exit_code != 0
+    assert path.read_bytes() == original_bytes
     offline = runner.invoke(cli, [
         "intelligence", "research-report", "--input", str(path), "--format", "json",
     ])
