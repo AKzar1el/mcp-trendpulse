@@ -200,12 +200,21 @@ async def exercise(mode: str, result_path: Path) -> int:
                 checked.append({"case": "offline_company_observation_no_false_demand", "ok": True})
 
                 catalogue = await _call(session, "intelligence_source_catalog", {})
-                if not isinstance(catalogue, list) or len(catalogue) != 25:
-                    raise AssertionError("Expected exactly 25 global-source records")
+                if not isinstance(catalogue, list) or len(catalogue) != 26:
+                    raise AssertionError("Expected exactly 26 global-source records")
                 if {row["wave"] for row in catalogue} != {1, 2, 3}:
                     raise AssertionError("One or more waves not registered")
                 if any(row["id"] == "opsi_slovenia" for row in catalogue):
                     raise AssertionError("Removed Slovenia provider is still exposed")
+                legal = next(row for row in catalogue if row["id"] == "federal_register")
+                if legal["access"] != "public/no-key" or legal.get("explicit_query_only") is not True:
+                    raise AssertionError("Federal Register must be explicit and keyless")
+                legal_plan = await _call(session, "intelligence_plan",
+                                         {"source": "federal_register", "keyword": "data privacy", "limit": 2})
+                if (legal_plan.get("network_performed") is not False
+                        or legal_plan.get("source") != "federal_register"):
+                    raise AssertionError("Federal Register plan violated offline default")
+                checked.append({"case": "explicit_regulatory_plan_only", "ok": True})
                 wave3 = await _call(
                     session, "intelligence_source_catalog", {"wave": 3}
                 )

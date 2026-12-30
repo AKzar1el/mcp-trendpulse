@@ -19,6 +19,7 @@ Use the existing TrendPulse installation and Python 3.11.5+:
     mcp-trendpulse-cli intelligence query --source greenhouse --company public-board-slug
     mcp-trendpulse-cli intelligence query --source eurostat --dataset nama_10_gdp --country SI
     mcp-trendpulse-cli intelligence query --source ecb --identifier EXR/D.USD.EUR.SP00.A
+    mcp-trendpulse-cli intelligence query --source federal_register --keyword "data privacy"
 
 The preceding commands only print request plans. They do not contact providers.
 Add the explicit flag to make one bounded request:
@@ -56,7 +57,7 @@ Do not expose the standalone MCP as an unauthenticated public HTTP server.
 
 ## Source status and measured reality
 
-There are 25 distinct source families, including a dedicated one-job detail
+There are 26 distinct source families, including a dedicated one-job detail
 adapter. A request builder alone is **not** proof of live provider support.
 Only the current GitHub Actions "Free intelligence live contract smoke" run
 can establish which representative public requests returned valid data.
@@ -65,6 +66,7 @@ can establish which representative public requests returned valid data.
 |---|---|---|
 | 1 | gdelt_latest | Keyless GDELT raw 15-minute event manifest; **not** DOC keyword search or news article data |
 | 1 | eurostat, ted, cellar, github_issues, worldbank | Keyless official indicators, notices, laws, public issues |
+| 1 | federal_register | Explicit-only U.S. published regulatory document references, not verification of legal effect |
 | 2 | greenhouse, greenhouse_job, lever, ashby, smartrecruiters | Public job indices; `greenhouse_job` fetches one detailed description by ID |
 | 2 | sec_companyfacts, sec_companyconcept | Public, requires an attributable descriptive SEC User-Agent |
 | 2 | openalex | **Keyless basic queries supported**, 20 local queries/day; optional registered free key ($1/day allowance), 300 local searches/day; no paid fallback |
@@ -81,6 +83,8 @@ No data source requires a credit-card trial or a paid vendor contract. The
 public research key sources only become available after **you** configure
 the free credentials locally. Sensitive environment variables are described
 below; do not paste them into chat or commit them to GitHub.
+
+Federal Register lookup is explicit only: the source is never automatically added to discovery or hunt. Its default 30-day recent-first search returns at most 20 publication references; add `--execute` to fetch once. The existing local budget is 20 requests per UTC day, not an upstream quota. The [API is keyless](https://www.federalregister.gov/developers/documentation/api/v1); verify legal effect using the official edition on GovInfo and current eCFR. No document bodies or personal submissions are retained. The provider searches document text, so a returned title alone does not demonstrate topical relevance. Empty samples do not prove regulatory absence or lack of demand.
 
 The latest live smoke verifies global and cross-border public sources. Provider outages and empty results are preserved as evidence limitations rather than counted as demand.
 

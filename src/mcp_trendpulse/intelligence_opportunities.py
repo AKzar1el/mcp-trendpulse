@@ -23,6 +23,7 @@ SOURCE_KIND: dict[str, str] = {
     "eurostat": "macro_context",
     "ted": "procurement_notice",
     "cellar": "legal_metadata",
+    "federal_register": "legal_metadata",
     "github_issues": "reported_problem",
     "worldbank": "macro_context",
     "greenhouse": "hiring",
@@ -46,7 +47,7 @@ SOURCE_KIND: dict[str, str] = {
     "epo": "patent_publication",
 }
 
-# All mapped sources exist in the current 25-source opt-in extension. A
+# All mapped sources exist in the opt-in source catalogue. A
 # combination is an investigation recipe, not an automatic proof of demand.
 LANES: dict[str, dict[str, Any]] = {
     "agent_safety": {"sources": ("github_issues", "greenhouse", "cellar", "ted"),
