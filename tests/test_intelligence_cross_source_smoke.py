@@ -11,7 +11,7 @@ import pytest
 
 PROVENANCE = {
     "cordis": (
-        "https://cordis.europa.eu/datalab/sparql/query",
+        "https://cordis.europa.eu/datalab/sparql-api",
         "https://cordis.europa.eu/about/sparql",
     ),
     "cellar": (
@@ -72,6 +72,7 @@ async def test_malformed_observations_cannot_pass(probe_sources, observations):
     {"source_url": None},
     {"source_url": PROVENANCE["cellar"][0]},
     {"source_url": PROVENANCE["cordis"][0] + "?unexpected=1"},
+    {"source_url": "https://cordis.europa.eu/datalab/sparql/query"},
     {"source_documentation": True},
     {"source_documentation": PROVENANCE["cellar"][1]},
     {"retrieved_at": True},

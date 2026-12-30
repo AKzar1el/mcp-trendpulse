@@ -70,7 +70,7 @@ can establish which representative public requests returned valid data.
 | 2 | openalex | **Keyless basic queries supported**, 20 local queries/day; optional registered free key ($1/day allowance), 300 local searches/day; no paid fallback |
 | 2 | companies_house | **Requires free UK Companies House key** (600 requests per 5 minutes upstream) |
 | 2 | usaspending, cfpb | Keyless public contract awards and structured complaint records |
-| 2 | cordis | Official EURIO project titles; documented as public SPARQL, but the live query route has returned an authentication gate |
+| 2 | cordis | Official EURIO project titles via the free public SPARQL query interface |
 | 3 | gleif, ecb | Keyless legal entities and official economic time series |
 | 3 | entsoe | Requires freely approved transparency API token (upstream policy applies) |
 | 3 | rsshub_local, changedetection_local | Your **own self-hosted** services only; no hosted subscriptions |
@@ -104,8 +104,13 @@ observed 14 of 15 required sources; CORDIS alone returned HTTP 302 with
 `authentication_required`. A 2026-12-28 local bounded POST to
 `https://cordis.europa.eu/datalab/sparql/query` reproduced the same login
 gate without following redirects. The public documentation still
-describes [EURIO/SPARQL](https://cordis.europa.eu/about/sparql); this is an
-observed availability limitation, not proof of a permanent policy change.
+describes [EURIO/SPARQL](https://cordis.europa.eu/about/sparql). On
+2026-12-30 the [public query interface](https://cordis.europa.eu/datalab/sparql-endpoint/en)
+was verified to use `https://cordis.europa.eu/datalab/sparql-api`. A bounded,
+unauthenticated POST using the same EURIO projects-graph query returned HTTP
+200 with two matching project IDs and titles. The adapter now uses that
+current public route; no authentication, redirect following, or quota changes.
+An unavailable or non-evidence response continues to fail the live check.
 The separate [free CORDIS Data Extraction REST API](https://cordis.europa.eu/about/dataextractions-api)
 requires a registered user's API key. [Official bulk project datasets](https://cordis.europa.eu/projects)
 are another source for independent offline research. Neither is used as a
