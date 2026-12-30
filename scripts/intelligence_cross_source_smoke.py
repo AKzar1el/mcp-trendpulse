@@ -31,7 +31,7 @@ CASES: tuple[tuple[str, str, dict[str, Any]], ...] = (
 # provenance returned by the server under test.
 SOURCE_PROVENANCE = {
     "cordis": (
-        "https://cordis.europa.eu/datalab/sparql/query",
+        "https://cordis.europa.eu/datalab/sparql-api",
         "https://cordis.europa.eu/about/sparql",
     ),
     "cellar": (
@@ -112,7 +112,7 @@ def offline_safety_tests() -> int:
         "source": "cordis", "source_class": "funded_research",
         "record_count": 2, "status": "observed",
         "topic_seen_in_sample": True, "cache_replayed": True,
-        "source_url": "https://cordis.europa.eu/datalab/sparql/query",
+        "source_url": "https://cordis.europa.eu/datalab/sparql-api",
         "retrieved_at": "2026-11-18T00:00:00+00:00",
     }
     second = {
