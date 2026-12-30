@@ -1,7 +1,7 @@
 """Falsify opt-in source-backed commercial workflow projection without APIs."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -164,7 +164,9 @@ def test_zero_and_malformed_inputs_are_safe_and_no_fake_empty_market():
 
 
 def test_optional_discovery_integration_no_extra_calls(monkeypatch):
-    today = date.today().isoformat()
+    run_date = date.today()
+    today = run_date.isoformat()
+    deadline = (run_date + timedelta(days=21)).isoformat()
     calls = []
     def fake_collect(plan, **kwargs):
         calls.append(plan.source)
@@ -183,7 +185,7 @@ def test_optional_discovery_integration_no_extra_calls(monkeypatch):
                 "buyer-name": {"eng": ["Public authority"]},
                 "notice-type": "cn-standard",
                 "main-classification-proc": "72000000",
-                "deadline-receipt-tender-date-lot": "2026-12-21",
+                "deadline-receipt-tender-date-lot": deadline,
             }]
         return {"source": plan.source, "status": "observed",
                 "observations": {"sample": rows, "record_count": len(rows)}}

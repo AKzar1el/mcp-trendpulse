@@ -37,13 +37,22 @@ directly (one explicitly opted-in, budgeted RSS request or cache hit):
     uv run --locked mcp-trendpulse-cli intelligence trending-now --geo US --execute --format signals-json > rss-signals.json
     uv run --locked mcp-trendpulse-cli intelligence research-report --input rss-signals.json --format text
 
-Use a shell that redirects stdout as UTF-8 without a byte order mark (such as
-Bash or PowerShell 7). Continue to the second command only if the export succeeds. Empty, planned,
+Prefer UTF-8 stdout redirection (Bash or PowerShell 7). Local intelligence
+JSON readers also accept UTF-8 with a BOM and Windows PowerShell 5.1's
+BOM-marked UTF-16LE redirection. The existing limit applies to the actual
+file bytes, so UTF-16LE files can reach the limit sooner. This does not
+recover characters already corrupted by shell transcoding.
+Continue to the second command only if the export succeeds. Empty, planned,
 unavailable or rate-limited results do not produce an evidence bundle. Partial
 feed coverage remains marked partial in exported signals. These are grouped
 trend labels with approximate traffic buckets, not individually observed
 queries or exact search volumes. Use ordinary `--format json` for the full RSS
 report, including related news and collection diagnostics.
+
+`intelligence cluster-keywords --input` also accepts that saved full RSS JSON
+report directly. It validates the report's source and market, preserves partial
+feed coverage exactly as the typed bundle does, and rejects reports without
+observed evidence rather than treating an unavailable feed as an empty result.
 
 ### Combine independently collected source bundles offline
 
@@ -51,7 +60,7 @@ Save each provider's successful `signals-json` export to a separate file.
 For example, after collecting RSS and Wikimedia evidence, combine them
 without manually editing JSON or contacting either provider again:
 
-    uv run --locked mcp-trendpulse-cli intelligence compose-signals --input rss-signals.json --input wikimedia-signals.json > combined-signals.json
+    uv run --locked mcp-trendpulse-cli intelligence compose-signals --input rss-signals.json --input wikimedia-signals.json --output-file combined-signals.json
     uv run --locked mcp-trendpulse-cli intelligence research-report --input combined-signals.json --format text
 
 Each input must be a nonempty array of full typed signals or an object
@@ -62,8 +71,8 @@ It does not aggregate, rank, refresh, or interpret the evidence. M14
 handles duplicate records and evidence limitations in the subsequent report.
 The combined input files and output are each capped at 128 KiB, and the
 combined record count must be 1-120. Invalid or oversized inputs fail the
-whole composition without emitting a partial bundle. Use a distinct output
-path and proceed to analysis only when composition succeeds.
+whole composition without emitting a partial bundle. Use a new output file (never overwrites existing evidence) or omit
+`--output-file` for JSON on stdout. Proceed only when composition succeeds.
 
 The example reuses actual verified public data:
 

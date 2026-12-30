@@ -25,6 +25,11 @@ def test_cfpb_not_export_mode_and_cordis_graph_scoped():
     assert opts["size"] == ["2"]
     assert "format" not in opts  # CSV export ignores pagination.
     cordis = plan_source("cordis", keyword="battery")
+    assert cordis.url == "https://cordis.europa.eu/datalab/sparql-api"
+    assert cordis.method == "POST"
+    assert cordis.body_encoding == "form"
+    assert cordis.headers["Accept"] == "application/sparql-results+json"
+    assert cordis.budget_per_day == 12
     assert "http://data.europa.eu/s66/graph/projects" in cordis.body["query"]
 
 

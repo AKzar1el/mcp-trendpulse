@@ -22,21 +22,28 @@ def write_json(path, payload):
     return path
 
 
-def compose(*paths):
+def compose(*paths, output_file=None):
     args = ["intelligence", "compose-signals"]
     for path in paths:
         args.extend(["--input", str(path)])
+    if output_file is not None:
+        args.extend(["--output-file", str(output_file)])
     return CliRunner().invoke(cli, args)
 
 
-def test_compose_real_sources_round_trip(tmp_path, signals):
+@pytest.mark.parametrize("save_file", [False, True])
+def test_compose_real_sources_round_trip(tmp_path, signals, save_file):
     first = write_json(tmp_path / "first.json", {"signals": signals[:6]})
     second = write_json(tmp_path / "second.json", signals[6:])
-    result = compose(first, second)
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output) == {"signals": signals}
     combined = tmp_path / "combined.json"
-    combined.write_text(result.output, encoding="utf-8")
+    result = compose(first, second, output_file=combined if save_file else None)
+    assert result.exit_code == 0, result.output
+    if save_file:
+        assert not result.stdout
+    else:
+        combined.write_text(result.stdout, encoding="utf-8")
+    assert json.loads(combined.read_bytes().decode("utf-8")) == {"signals": signals}
+    assert combined.read_bytes().endswith(b"\n")
     report = CliRunner().invoke(cli, [
         "intelligence", "research-report", "--input", str(combined), "--format", "json",
     ])
@@ -114,3 +121,24 @@ def test_compose_rejects_duplicate_json_keys(tmp_path, signals):
     result = compose(first, second)
     assert result.exit_code != 0
     assert "Invalid, unsafe or oversized" in result.output
+
+
+
+def test_compose_rejects_existing_output_before_reading(tmp_path, signals, monkeypatch):
+    from mcp_trendpulse import evidence_json
+
+    source = write_json(tmp_path / "source.json", [signals[0]])
+    prior = source.read_bytes()
+    monkeypatch.setattr(evidence_json, "open_regular_evidence",
+                        lambda *_: pytest.fail("existing destination must not read inputs"))
+    result = compose(source, output_file=source)
+    assert result.exit_code != 0 and not result.stdout
+    assert source.read_bytes() == prior
+
+
+def test_compose_invalid_bundle_does_not_create_output(tmp_path):
+    source = write_json(tmp_path / "invalid.json", {"signals": []})
+    destination = tmp_path / "combined.json"
+    result = compose(source, output_file=destination)
+    assert result.exit_code != 0 and not result.stdout
+    assert not destination.exists()
