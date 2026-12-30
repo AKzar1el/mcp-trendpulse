@@ -473,17 +473,23 @@ def _families(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def extract_phrase_hypotheses(payload: Any) -> dict[str, Any]:
     """No disk/network/provider access. Exact source references are preserved."""
+    signals_only = False
     if isinstance(payload, list):
         raw = payload
     elif isinstance(payload, dict) and set(payload) == {"evidence"}:
         raw = payload["evidence"]
+    elif isinstance(payload, dict) and set(payload) == {"signals"}:
+        raw = payload["signals"]
+        signals_only = True
     else:
-        raise ValueError("Expected evidence list or object with only evidence")
+        raise ValueError("Expected evidence list or object with only evidence or signals")
     if not isinstance(raw, list) or len(raw) > MAX_INPUT_RECORDS:
         raise ValueError("M12 expects at most 80 evidence records")
     if not raw:
         raise ValueError("At least one source signal, public title or note is required")
 
+    if signals_only:
+        raw = [{"kind": "signal", "signal": item} for item in raw]
     entries = [_evidence(item) for item in raw]
     normalized_entries = sorted(
         entries,
@@ -622,21 +628,35 @@ def format_phrase_hypotheses(report: dict[str, Any]) -> str:
     lines = [
         "OFFLINE MULTILINGUAL KEYWORD & PHRASE HYPOTHESES",
         f"Evidence: {report['input_records']}; candidates: {report['output_candidates']}",
+        f"Unavailable/no-data signals skipped: {report['unavailable_or_no_data_signals_skipped']}",
+        f"Unsupported-language titles/notes skipped: {report['unsupported_language_title_records_skipped']}",
+        f"Candidates omitted by output cap: {report['candidates_dropped_by_output_cap']}",
         "Generated phrases and intent are heuristics, not observed search volumes.",
+        "Evidence reference counts describe supplied records, not independent users or verified demand.",
     ]
     for field, title in (
         ("observed_query_terms", "Source-attested observed queries"),
         ("source_topics_not_queries", "Source topics (NOT observed queries)"),
         ("generated_phrase_hypotheses", "Generated phrase hypotheses"),
     ):
-        lines.append(title + ":")
-        for item in report[field][:12]:
+        candidates = report[field]
+        preview = candidates[:12]
+        lines.append(f"{title} (showing {len(preview)} of {len(candidates)} retained):")
+        if not preview:
+            lines.append("  None among retained candidates")
+        for item in preview:
+            intent = item["intent"]
             lines.append(
                 f"  {item['phrase']} [{item['language']}/"
                 f"{item['country'] or 'unspecified country'}] "
-                f"{item['intent']['label']} "
-                f"(lexical relevance {item['lexical_relevance_score']})"
+                f"{intent['label']} "
+                f"(lexical relevance {item['lexical_relevance_score']}; "
+                f"{len(item['source_observations'])} supplied evidence reference(s))"
             )
-        if len(report[field]) > 12:
-            lines.append("  ...more in JSON output")
+            cues = ", ".join(
+                f"{match['category']}: {match['cue']}" for match in intent["matched_cues"]
+            )
+            lines.append(f"    Intent cues: {cues}" if cues else f"    {intent['explanation']}")
+        if len(candidates) > len(preview):
+            lines.append(f"  ...{len(candidates) - len(preview)} more retained candidates in JSON output")
     return "\n".join(lines)

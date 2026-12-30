@@ -24,12 +24,12 @@ To send validated story signals directly to the offline research report,
 use `--format signals-json` with `--execute`:
 
 ```bash
-uv run --locked mcp-trendpulse-cli intelligence hn-discussions --query "AI agents" --tag story --days 14 --execute --format signals-json > hn-signals.json
+uv run --locked mcp-trendpulse-cli intelligence hn-discussions --query "AI agents" --tag story --days 14 --execute --format signals-json --output-file hn-signals.json
 uv run --locked mcp-trendpulse-cli intelligence research-report --input hn-signals.json --format text
 ```
 
-Use a shell that redirects stdout as UTF-8 without a byte order mark (such
-as Bash or PowerShell 7), and choose a new output file. The export contains
+Choose a new output file; `--output-file` saves UTF-8 without overwriting
+existing evidence. Omit it to write the bundle to stdout. The export contains
 only existing typed daily story observations, preserving their partial
 coverage and manual research phrase provenance. Each signal retains the
 exact tag, first-page limit, and inclusive-start/exclusive-end UTC epoch

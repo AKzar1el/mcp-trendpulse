@@ -30,11 +30,11 @@ Explicit one-source-request path (or a validated original cache hit):
 For offline cross-source research, export only the validated daily issue
 signals instead of the full provider report:
 
-    uv run --locked mcp-trendpulse-cli intelligence github-problems --query "timeout" --repository microsoft/playwright --days 30 --limit 10 --execute --format signals-json > github-signals.json
+    uv run --locked mcp-trendpulse-cli intelligence github-problems --query "timeout" --repository microsoft/playwright --days 30 --limit 10 --execute --format signals-json --output-file github-signals.json
     uv run --locked mcp-trendpulse-cli intelligence research-report --input github-signals.json --format text
 
-Use a shell that redirects stdout as UTF-8 without a byte order mark
-(such as Bash or PowerShell 7), and choose a new output file. The export
+Choose a new output file; `--output-file` saves UTF-8 without overwriting
+existing evidence. Omit it to write the bundle to stdout. The export
 retains the original partial coverage, source URL, sampling scope, and
 manual research phrase provenance. It does not expose issue bodies or
 turn sampled issue counts into total demand. Preview, empty results,

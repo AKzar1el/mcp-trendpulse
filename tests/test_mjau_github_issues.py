@@ -331,7 +331,8 @@ def test_cli_preview_is_network_free_and_invalid_repo_rejected():
 
 
 @pytest.mark.parametrize("partial", [False, True])
-def test_cli_signal_export_feeds_offline_research(tmp_path, monkeypatch, partial):
+@pytest.mark.parametrize("save_file", [False, True])
+def test_cli_signal_export_feeds_offline_research(tmp_path, monkeypatch, partial, save_file):
     client = source(monkeypatch, incomplete=partial)
     discover = gh.discover_github_problems
     store = core.BudgetCache(tmp_path / "cache")
@@ -341,9 +342,16 @@ def test_cli_signal_export_feeds_offline_research(tmp_path, monkeypatch, partial
     runner = CliRunner()
     args = ["intelligence", "github-problems", "--query", "timeout",
             "--repository", "microsoft/playwright", "--execute", "--format", "signals-json"]
-    exported = runner.invoke(cli, args)
+    evidence = tmp_path / "signals.json"
+    options = ["--output-file", str(evidence)] if save_file else []
+    exported = runner.invoke(cli, [*args, *options])
     assert exported.exit_code == 0, exported.output
-    data = json.loads(exported.stdout)
+    if save_file:
+        assert not exported.stdout
+        data = json.loads(evidence.read_bytes().decode("utf-8"))
+    else:
+        data = json.loads(exported.stdout)
+        evidence.write_text(exported.stdout, encoding="utf-8")
     assert set(data) == {"signals"}
     assert len(data["signals"]) == 1
     signal = data["signals"][0]
@@ -353,14 +361,16 @@ def test_cli_signal_export_feeds_offline_research(tmp_path, monkeypatch, partial
     assert signal["provenance"]["is_observed_search_query"] is False
     assert signal["country"] is None and signal["language"] is None
     assert SECRET not in exported.stdout and "DONT_PERSIST_AUTHOR" not in exported.stdout
-    assert runner.invoke(cli, args).stdout == exported.stdout
+    assert json.loads(runner.invoke(cli, args).stdout) == data
     full = runner.invoke(cli, [*args[:-1], "json"])
     assert full.exit_code == 0, full.output
     report = json.loads(full.stdout)
     assert report["status"] == ("observed_partial" if partial else "observed")
     assert report["signals"] == data["signals"]
-    evidence = tmp_path / "signals.json"
-    evidence.write_text(exported.stdout, encoding="utf-8")
+    assert json.loads(evidence.read_bytes().decode("utf-8")) == data
+    original = evidence.read_bytes()
+    assert runner.invoke(cli, [*args, "--output-file", str(evidence)]).exit_code != 0
+    assert evidence.read_bytes() == original
     result = runner.invoke(cli, ["intelligence", "research-report", "--input",
                                 str(evidence), "--format", "json"])
     assert result.exit_code == 0, result.output

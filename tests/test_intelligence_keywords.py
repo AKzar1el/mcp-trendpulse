@@ -243,6 +243,70 @@ def test_cli_rejects_unknown_json_shape_and_oversized_document(tmp_path):
     assert oversized.exit_code != 0
 
 
+def test_cli_signal_bundle_matches_array_without_merging_market_scopes(tmp_path):
+    records = [signal("agent reliability checker", country=country).model_dump(mode="json")
+               for country in ("GB", "US")]
+    path = tmp_path / "signals.json"
+    args = ["intelligence", "cluster-keywords", "--input", str(path), "--format", "json"]
+    runner = CliRunner()
+    path.write_text(json.dumps(records), encoding="utf-8")
+    array = runner.invoke(cli, args)
+    assert array.exit_code == 0, array.output
+    path.write_text(json.dumps({"signals": records}), encoding="utf-8")
+    bundle = runner.invoke(cli, args)
+    assert bundle.exit_code == 0, bundle.output
+    assert json.loads(bundle.output) == json.loads(array.output)
+    assert json.loads(bundle.output)["cluster_count"] == 2
+
+
+def test_text_cluster_preview_distinguishes_source_metrics_and_coverage(tmp_path, monkeypatch):
+    from mcp_trendpulse import providers
+
+    monkeypatch.setattr(providers, "get_provider_set",
+                        lambda: pytest.fail("offline clustering must not fetch providers"))
+    first = signal("agent reliability checker", country=None).model_dump(mode="json")
+    partial = {**first, "coverage_status": "partial"}
+    interest = signal("agent reliability checker", country=None, source="google_trends_explore",
+                      metric="google_trends_normalized_interest").model_dump(mode="json")
+    path = tmp_path / "mixed.json"
+    path.write_text(json.dumps({"signals": [first, first, partial, interest]}), encoding="utf-8")
+    args = ["intelligence", "cluster-keywords", "--input", str(path)]
+    runner = CliRunner()
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    assert "[unknown/unknown language] (4 input records)" in result.output
+    assert ("google_trending_now_rss | google_trending_traffic_bucket | "
+            "approximate_search_bucket | observed: 2 records") in result.output
+    assert ("google_trending_now_rss | google_trending_traffic_bucket | "
+            "approximate_search_bucket | partial: 1 record") in result.output
+    assert ("google_trends_explore | google_trends_normalized_interest | "
+            "relative_index_0_100 | observed: 1 record") in result.output
+    assert "not unique searches" in result.output
+    assert "source | metric | unit | coverage" in result.output
+    assert "--format json" in result.output
+    structured = runner.invoke(cli, [*args, "--format", "json"])
+    assert structured.exit_code == 0, structured.output
+    report = json.loads(structured.output)
+    assert report == cluster_keyword_signals([first, first, partial, interest])
+    path.write_text(json.dumps({"signals": [first]}), encoding="utf-8")
+    single = runner.invoke(cli, args)
+    assert single.exit_code == 0, single.output
+    assert "(1 input record)" in single.output
+
+
+@pytest.mark.parametrize("payload", [
+    {"signals": [], "unexpected": "private-marker"},
+    {"signals": "private-marker"},
+    {"signals": [{"invalid": "private-marker"}]},
+])
+def test_cli_rejects_invalid_signal_bundles_without_echoing_content(tmp_path, payload):
+    path = tmp_path / "signals.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["intelligence", "cluster-keywords", "--input", str(path)])
+    assert result.exit_code != 0
+    assert "private-marker" not in result.output
+
+
 def test_does_not_silently_strip_source_provenance():
     source = signal("agent reliability checker")
     report = cluster_keyword_signals([source])
