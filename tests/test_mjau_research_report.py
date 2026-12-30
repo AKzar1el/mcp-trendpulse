@@ -180,6 +180,42 @@ def test_genuine_seven_source_family_cached_fixture_has_no_fake_demand():
     assert "re-fetched" in report["offline_evidence_caution"]
 
 
+@pytest.mark.parametrize("metric", ["github_issue_mentions", "npm_package_downloads"])
+@pytest.mark.parametrize("overrides", [
+    {"term": "Unrelated subject"},
+    {"country": "GB"},
+    {"country": None},
+    {"language": "fr"},
+    {"language": None},
+    {"day": START},
+    {"method": "operator_supplied"},
+    {"source_id": "google_trends_idea_related_queries"},
+    {"value": 0},
+    {"status": "unavailable"},
+])
+def test_next_validation_ignores_unmatched_followup_evidence(metric, overrides):
+    fields = {"metric": metric, "term": "AI agents", "country": "US",
+              "language": "en", "day": START + timedelta(days=10)}
+    followup = record(**(fields | overrides))
+    report = synthesize_public_research(query_history() + [followup])
+    assert len(report["rising_queries"]) == 1
+    assert report["next_validation_action"]["priority"] == (
+        "independent_primary_source_corroboration"
+    )
+
+
+@pytest.mark.parametrize(("metric", "priority"), [
+    ("github_issue_mentions", "primary_source_problem_validation"),
+    ("npm_package_downloads", "independent_developer_validation"),
+])
+def test_next_validation_uses_matching_recent_source_evidence(metric, priority):
+    followup = record(metric=metric, term="AI agents", country="US", language="en",
+                      day=START + timedelta(days=10), status="partial")
+    report = synthesize_public_research(query_history() + [followup])
+    assert report["next_validation_action"]["priority"] == priority
+    assert report["next_validation_action"]["automatic_provider_request"] is False
+
+
 def test_genuine_fixture_separate_npm_pypi_totals_not_merged():
     out = synthesize_public_research(json.loads(FIXTURE.read_text("utf-8")))
     packages = {item["source_id"]: item
