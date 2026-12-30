@@ -36,6 +36,24 @@ uv run --locked mcp-trendpulse-cli intelligence bing-keywords --term "crochet pa
 uv run --locked mcp-trendpulse-cli intelligence bing-keywords --term "crochet patterns" --country US --language en-US --kind related --start-date 2026-10-20 --end-date 2026-11-19 --limit 10 --execute --format json
 ```
 
+For offline cross-source research, export the existing weekly stats as a typed
+signal bundle and then run the offline report (in a UTF-8 shell such as
+PowerShell 7 or Bash; continue only if the export succeeds):
+
+```powershell
+uv run --locked mcp-trendpulse-cli intelligence bing-keywords --term "crochet patterns" --country US --language en-US --kind stats --limit 6 --execute --format signals-json > bing-signals.json
+uv run --locked mcp-trendpulse-cli intelligence research-report --input bing-signals.json --format text
+```
+
+Exact and broad match weekly impressions remain separate source observations,
+not observed search queries or combined demand estimates. Incomplete source
+coverage remains partial in the bundle. This format requires `--execute`;
+planned, unavailable, and empty results cannot produce evidence. Related
+keyword results are aggregate-window records, not weekly signals, so the
+export format rejects `--kind related` before any provider operation. Use
+ordinary JSON for the complete collection report and related keyword results.
+The offline report consumes no additional provider calls.
+
 Each query is explicitly limited to 20 emitted source rows. For related
 keywords, the selected window is at most 90 days; without dates, the last
 30 calendar days are requested. Country is an uppercase ISO alpha-2 code

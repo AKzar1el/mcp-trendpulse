@@ -216,6 +216,23 @@ def test_true_observed_zero_not_missing_data():
     assert no_activity["status"] == "observed"
 
 
+@pytest.mark.parametrize(("grain", "window"), [("daily", 7), ("weekly", 4), ("monthly", 3)])
+def test_zero_recent_windows_do_not_erase_earlier_activity(grain, window):
+    rows = history([10] * window + [0] * (2 * window), grain=grain)
+    g = single(analyze_lifecycle(rows))
+    assert g["status"] == "abstained"
+    assert g["lifecycle"] == "unconfirmed_change"
+    assert g["first_positive_observed_period"] == rows[0]["period"]["start_date"]
+    assert g["comparison"]["previous_window_mean"] == 0
+    assert g["comparison"]["recent_window_mean"] == 0
+    assert g["comparison"]["recent_vs_previous_pct"] is None
+    assert "Earlier supplied periods contain measured activity" in g["reason"]
+    assert "Earlier supplied periods" in format_lifecycle_report(analyze_lifecycle(rows))
+    all_zero = single(analyze_lifecycle(history([0] * (3 * window), grain=grain)))
+    assert all_zero["lifecycle"] == "no_activity_observed"
+    assert all_zero["status"] == "observed"
+
+
 def test_single_outlier_is_not_accelerating_growth():
     values = [10] * 7 + [10, 10, 10, 150, 10, 10, 10]
     g = single(analyze_lifecycle(history(values)))
@@ -614,6 +631,80 @@ def test_more_than_16_distinct_source_series_refused():
         analyze_lifecycle(rows)
 
 
+def test_select_exact_sources_before_series_cap_without_changing_history():
+    npm_rows = history([10] * 7 + [20] * 7)
+    other_rows = [point(10, term=f"article-{idx}", metric="wikimedia_pageviews")
+                  for idx in range(17)]
+    report = analyze_lifecycle({"signals": other_rows + npm_rows},
+                               source_ids=("npm_package_downloads",))
+    assert report["series"] == analyze_lifecycle(npm_rows)["series"]
+    assert report["input_records"] == 14
+    assert report["input_selection"] == {
+        "source_ids": ["npm_package_downloads"],
+        "supplied_signal_records": 31,
+        "excluded_signal_records": 17,
+    }
+    assert report["network_performed"] is False
+    assert report["provider_operations"] == 0
+    assert report["sqlite_or_quota_modified"] is False
+    assert "17 of 31 supplied records excluded" in format_lifecycle_report(report)
+    with pytest.raises(ValueError, match="Too many source"):
+        analyze_lifecycle(other_rows, source_ids=("wikimedia_pageviews",))
+
+
+def test_source_selection_validates_all_rows_and_rejects_missing_ids():
+    rows = history([10] * 14)
+    with pytest.raises(ValueError, match="invalid typed source signal"):
+        analyze_lifecycle(rows + [{"source_id": "wikimedia_pageviews"}],
+                          source_ids=("npm_package_downloads",))
+    with pytest.raises(ValueError, match="Requested source IDs not present") as error:
+        analyze_lifecycle(rows, source_ids=("npm_package_downloads", "PRIVATE"))
+    assert "PRIVATE" not in str(error.value)
+    with pytest.raises(ValueError, match="Expected 1"):
+        analyze_lifecycle(rows * 40, source_ids=("npm_package_downloads",))
+
+
+def test_cli_source_selection_is_repeatable_exact_and_reported(tmp_path):
+    path = tmp_path / "mixed.json"
+    rows = history([10] * 14) + [point(20, metric="pypi_package_downloads", term="pydantic")]
+    path.write_text(json.dumps({"signals": rows}), encoding="utf-8")
+    args = ["intelligence", "lifecycle", "--input", str(path), "--format", "json"]
+    runner = CliRunner()
+    selected = runner.invoke(cli, args + ["--source-id", "pypi_package_downloads",
+                                         "--source-id", "npm_package_downloads",
+                                         "--source-id", "pypi_package_downloads"])
+    assert selected.exit_code == 0, selected.output
+    report = json.loads(selected.output)
+    assert report["input_selection"] == {
+        "source_ids": ["npm_package_downloads", "pypi_package_downloads"],
+        "supplied_signal_records": 15,
+        "excluded_signal_records": 0,
+    }
+    assert report["source_series"] == 2
+    bad = runner.invoke(cli, args + ["--source-id", "npm"])
+    assert bad.exit_code != 0
+    assert "Requested source IDs not present" in bad.output
+
+
+def test_cli_source_selection_combines_with_output_file_without_overwrite(tmp_path):
+    source = tmp_path / "mixed.json"
+    destination = tmp_path / "selected.json"
+    rows = history([10] * 14) + [point(20, metric="pypi_package_downloads", term="pydantic")]
+    source.write_text(json.dumps({"signals": rows}), encoding="utf-8")
+    args = ["intelligence", "lifecycle", "--input", str(source),
+            "--source-id", "npm_package_downloads", "--format", "json",
+            "--output-file", str(destination)]
+    runner = CliRunner()
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    report = json.loads(destination.read_text(encoding="utf-8"))
+    assert report["input_selection"]["excluded_signal_records"] == 1
+    assert report["input_records"] == 14
+    original = destination.read_bytes()
+    assert runner.invoke(cli, args).exit_code != 0
+    assert destination.read_bytes() == original
+
+
 def test_no_network_or_sqlite_side_effect_from_analysis(monkeypatch):
     import requests
     import sqlite3
@@ -649,6 +740,77 @@ def test_cli_offline_json_and_human_readable(tmp_path):
     assert human.exit_code == 0, human.output
     assert "OFFLINE M13 SOURCE-SCOPED" in human.output
     assert "no network" in human.output.lower() or "No network" in human.output
+    assert "2026-10-01..2026-10-07: 10.0 downloads" in human.output
+    assert "2026-10-08..2026-10-14: 20.0 downloads" in human.output
+    assert "Relative change: +100.0%" in human.output
+
+
+def test_text_lifecycle_windows_preserve_missing_and_zero_baselines():
+    missing = history([10] * 13)
+    no_history = format_lifecycle_report(analyze_lifecycle(missing))
+    assert "insufficient_history" in no_history
+    assert "Window means" not in no_history
+    assert "Relative change:" not in no_history
+
+    zeros = format_lifecycle_report(analyze_lifecycle(history([0] * 7 + [10] * 7)))
+    assert "2026-10-01..2026-10-07: 0.0 downloads" in zeros
+    assert "Relative change: not calculated (zero baseline)" in zeros
+
+
+def test_text_lifecycle_normalized_batches_show_only_independent_windows():
+    kw = dict(metric="google_trends_normalized_interest")
+    earlier = history([30] * 7 + [10] * 7,
+                      batch=OBSERVED - timedelta(days=1), **kw)
+    later = history([10] * 7 + [30] * 7, **kw)
+    text = format_lifecycle_report(analyze_lifecycle(earlier + later))
+    assert "incomparable_normalized_batches: unknown" in text
+    parent, batches = text.split("Independent batch", 1)
+    assert "Window means" not in parent
+    first, second = batches.split("Independent batch", 1)
+    assert "2026-10-01..2026-10-07: 30.0 relative_index_0_100" in first
+    assert "2026-10-08..2026-10-14: 10.0 relative_index_0_100" in first
+    assert "Relative change: -66.6667%" in first
+    assert "2026-10-01..2026-10-07: 10.0 relative_index_0_100" in second
+    assert "2026-10-08..2026-10-14: 30.0 relative_index_0_100" in second
+    assert "Relative change: +200.0%" in second
+
+
+@pytest.mark.parametrize("output_format", ["json", "text"])
+def test_cli_saves_offline_report_without_overwriting(tmp_path, output_format):
+    path = tmp_path / "typed_history.json"
+    path.write_text(json.dumps({"signals": history([10] * 7 + [20] * 7)}), encoding="utf-8")
+    original = path.read_bytes()
+    destination = tmp_path / f"report.{output_format}"
+    runner = CliRunner()
+    args = ["intelligence", "lifecycle", "--input", str(path), "--format", output_format]
+    expected = runner.invoke(cli, args)
+    assert expected.exit_code == 0, expected.output
+    result = runner.invoke(cli, [*args, "--output-file", str(destination)])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == ""
+    assert destination.read_bytes() == expected.stdout.encode("utf-8")
+    before = destination.read_bytes()
+    for existing in (destination, path):
+        refused = runner.invoke(cli, [*args, "--output-file", str(existing)])
+        assert refused.exit_code != 0
+    assert destination.read_bytes() == before
+    assert path.read_bytes() == original
+
+
+def test_cli_invalid_evidence_and_missing_parent_do_not_create_report(tmp_path):
+    path = tmp_path / "typed_history.json"
+    path.write_text('{"signals":[{"SECRET_PRIVATE":"value"}]}', encoding="utf-8")
+    destination = tmp_path / "report.json"
+    args = ["intelligence", "lifecycle", "--input", str(path), "--format", "json"]
+    invalid = CliRunner().invoke(cli, [*args, "--output-file", str(destination)])
+    assert invalid.exit_code != 0
+    assert "SECRET_PRIVATE" not in invalid.output
+    assert not destination.exists()
+    path.write_text(json.dumps({"signals": history([10] * 14)}), encoding="utf-8")
+    missing_parent = tmp_path / "missing" / "report.json"
+    result = CliRunner().invoke(cli, [*args, "--output-file", str(missing_parent)])
+    assert result.exit_code != 0
+    assert not missing_parent.parent.exists()
 
 
 def test_cli_oversized_or_invalid_json_is_redacted(tmp_path):

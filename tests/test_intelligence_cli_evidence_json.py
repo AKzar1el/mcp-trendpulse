@@ -20,6 +20,66 @@ CASES = [
 ]
 
 
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+@pytest.mark.parametrize("command, fixture, key", CASES)
+def test_offline_command_accepts_windows_redirected_evidence(tmp_path, command, fixture, key, encoding):
+    # Use genuine source fixtures for the four offline consumer paths.
+    if fixture is None:
+        data = json.loads((EXAMPLES / "mjau-m14-real-multisource-signals.json").read_text(encoding="utf-8"))
+    else:
+        data = json.loads((EXAMPLES / fixture).read_text(encoding="utf-8"))
+    if fixture is None:
+        key = "signals"
+    path = tmp_path / "evidence.json"
+    valid = json.dumps(data, ensure_ascii=False)
+    args = ["intelligence", command, "--input", str(path), "--format", "json"]
+    runner = CliRunner()
+    path.write_text(valid, encoding="utf-8")
+    expected = runner.invoke(cli, args)
+    assert expected.exit_code == 0, expected.output
+    path.write_text(valid, encoding=encoding)
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == json.loads(expected.output)
+
+    # An encoding marker must not permit ambiguous or unsafe evidence.
+    path.write_text('{' + json.dumps(key) + ':"PRIVATE_EVIDENCE",' + valid[1:], encoding=encoding)
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 1
+    assert result.output.startswith("Error:")
+    assert "PRIVATE_EVIDENCE" not in result.output
+
+
+def test_windows_redirected_evidence_preserves_raw_byte_limit(tmp_path):
+    path = tmp_path / "clusters.json"
+    args = ["intelligence", "cluster-keywords", "--input", str(path), "--format", "json"]
+    runner = CliRunner()
+    path.write_bytes(b"\xff\xfe" + ("[]" + " " * (64 * 1024 - 3)).encode("utf-16-le"))
+    assert path.stat().st_size == 128 * 1024
+    assert runner.invoke(cli, args).exit_code == 0
+    with path.open("ab") as handle:
+        handle.write(b" \x00")
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 1
+    assert "too large" in result.output
+
+
+@pytest.mark.parametrize("payload", [
+    b"\xff\xfe[",  # Truncated UTF-16LE code unit.
+    b"\xff\xfe" + '"\\ud800"'.encode("utf-16-le"),
+    b"\xff\xfe" + ('[' * 65 + '0' + ']' * 65).encode("utf-16-le"),
+    b"\xff\xfe" + '[1e-9999]'.encode("utf-16-le"),
+    "[]".encode("utf-16-le"),  # No explicit encoding marker.
+    "[]".encode("utf-32"),
+])
+def test_windows_redirected_evidence_still_fails_closed(tmp_path, payload):
+    path = tmp_path / "evidence.json"
+    path.write_bytes(payload)
+    result = CliRunner().invoke(cli, ["intelligence", "cluster-keywords", "--input", str(path)])
+    assert result.exit_code == 1
+    assert result.output.startswith("Error:")
+
+
 @pytest.mark.parametrize("command, fixture, key", CASES)
 def test_offline_command_rejects_duplicate_evidence_keys(tmp_path, command, fixture, key):
     if fixture is None:

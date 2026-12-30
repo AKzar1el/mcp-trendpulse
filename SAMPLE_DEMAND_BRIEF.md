@@ -1,10 +1,10 @@
 # Sample TrendPulse Demand Brief
 
-This is a public example of the **EUR 49 TrendPulse Demand Brief**. It demonstrates the format and level of interpretation a buyer receives. It is not a client deliverable and does not contain private customer data.
+This public example demonstrates how TrendPulse data can inform a bounded research decision. It is not a client deliverable and does not contain private customer data.
 
 Data refreshed: **2026-09-19** using TrendPulse's completed-period filtering. The newest provider-marked partial week is excluded from the decision metrics below.
 
-> **Historical example, not a live ranking.** The data, product-news context and recommendations reflect the September 2026 research snapshot. They should not be treated as current market guidance in November 2026 or later. A new paid brief uses the latest available completed observations for its own research date.
+> **Historical example, not a live ranking.** The data, product-news context and recommendations reflect the September 2026 research snapshot. They should not be treated as current market guidance in November 2026 or later. For a current decision, refresh the completed observations.
 
 ## Decision
 
@@ -68,11 +68,11 @@ That combination still makes Gemini a stronger second reach priority than simply
 
 Claude shows very strong 1-year relative growth in both markets, but its 3-month estimate is negative. That is a useful distinction: **large year-over-year expansion does not automatically mean current acceleration**.
 
-For a buyer deciding where to place one sprint, this argues for keeping Claude in the test/watch set rather than displacing ChatGPT or Gemini for broad-reach work.
+For a team deciding where to place one sprint, this argues for keeping Claude in the test/watch set rather than displacing ChatGPT or Gemini for broad-reach work.
 
 ### 4. Exact-term interpretation matters
 
-`Microsoft Copilot` scores very low in this exact comparison, but many users search simply for `Copilot`. A real buyer brief would test the buyer's actual query variants rather than treat this phrase as a complete measure of Microsoft demand.
+`Microsoft Copilot` scores very low in this exact comparison, but many users search simply for `Copilot`. A follow-up analysis would test the relevant query variants rather than treat this phrase as a complete measure of Microsoft demand.
 
 Likewise, `Claude` and `Gemini` are plain-language names as well as AI brands. Search-term analysis should be paired with topic/entity variants or additional context when ambiguity materially affects the decision.
 
@@ -91,13 +91,13 @@ The news layer matters because a short-lived launch or product announcement can 
 
 1. **Prioritize ChatGPT first and Gemini second** for the next broad-reach content/integration sprint in both markets.
 2. **Run a smaller Claude-specific test** rather than ignoring it: its year-over-year expansion is strong enough to justify monitoring, but the recent 3-month softness argues against making it the primary reach bet today.
-3. **Do not spend the remaining sprint on Perplexity or the exact phrase `Microsoft Copilot` without a narrower buyer reason.** If Microsoft is strategically important, rerun the analysis with variants such as `Copilot` and the specific Microsoft product context before deciding.
+3. **Do not spend the remaining sprint on Perplexity or the exact phrase `Microsoft Copilot` without a narrower decision-specific reason.** If Microsoft is strategically important, rerun the analysis with variants such as `Copilot` and the specific Microsoft product context before deciding.
 
 ## Missing signal handled explicitly
 
 TrendPulse's related-query provider returned a **retryable temporary upstream error** during this sample run, so related-query data is intentionally omitted rather than fabricated.
 
-For a paid brief, that enrichment would be retried within the delivery window and supplemented with current public-source research when useful. The offer promises related queries/topics **where available**, not invented completeness.
+When useful, repeat enrichment within normal provider limits and supplement it with current public sources. Report related queries or topics only **where available**, without inventing completeness.
 
 ## Method and caveats
 
@@ -107,9 +107,3 @@ For a paid brief, that enrichment would be retried within the delivery window an
 - Search terms may be ambiguous; topic/entity comparisons can be more appropriate for some brands.
 - The growth estimates are directional and should not be interpreted as revenue, market share, or user-count growth.
 - This sample is a decision aid, not a claim that search interest alone determines product strategy.
-
-## Want this for your own decision?
-
-The offer is **EUR 49 for one brief**, covering up to five keywords/phrases and two geographic markets, with a target turnaround within 24 hours after payment and inputs are confirmed.
-
-See [DEMAND_BRIEF.md](DEMAND_BRIEF.md) or [request a brief by email](mailto:info@tomiseregi.si?subject=TrendPulse%20Demand%20Brief%20%5BTP-RS1%5D&body=Decision%3A%0AKeywords%20(up%20to%205)%3A%0AMarkets%20(up%20to%202)%3A%0AContext%20%2F%20deadline%3A) with the subject **`TrendPulse Demand Brief [TP-RS1]`**.
