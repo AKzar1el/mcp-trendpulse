@@ -261,10 +261,19 @@ def _lifecycle(
         )
     if previous_mean == 0:
         if recent_mean == 0:
+            if any(v > 0 for v in values[:-2 * window_size]):
+                return (
+                    "unconfirmed_change", "abstained",
+                    {**diagnostics, "explanation": (
+                        "Earlier supplied periods contain measured activity; "
+                        "both latest complete windows contain measured zeros. "
+                        "A relative change or ongoing inactivity is unverified."
+                    )},
+                )
             return (
                 "no_activity_observed", "observed",
                 {**diagnostics, "explanation": (
-                    "All sampled, complete windows contain explicitly "
+                    "All supplied periods contain explicitly "
                     "measured zero values. Absence outside this scope is unknown."
                 )},
             )
