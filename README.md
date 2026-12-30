@@ -553,6 +553,10 @@ For a saved bundle, use `intelligence research-report --input FILE`
 `intelligence lifecycle --input FILE` (1-500; comparable dated history only).
 Each accepts a bounded file of at most 128 KiB. These are offline analysis
 paths, not new provider calls or forecasts; source metrics must stay separate.
+The keyword cluster text preview counts input records separately by source,
+metric, unit and coverage status; use `--format json` for the individual
+measurements, terms and source references. Record counts are not search volumes.
+
 For `intelligence lifecycle`, use `--format json --output-file lifecycle.json`
 or `--format text --output-file lifecycle.txt` to preserve the offline report
 as a new UTF-8 file without shell redirection or overwriting saved evidence.
