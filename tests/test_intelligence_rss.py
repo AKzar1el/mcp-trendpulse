@@ -316,8 +316,9 @@ def test_cli_invalid_market_fails_before_network():
 
 
 @pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.parametrize("save_file", [False, True])
 def test_cli_rss_signal_bundle_round_trips_into_offline_research(
-    tmp_path, monkeypatch, partial,
+    tmp_path, monkeypatch, partial, save_file,
 ):
     rows = [row("AI agents")]
     if partial:
@@ -337,19 +338,24 @@ def test_cli_rss_signal_bundle_round_trips_into_offline_research(
 
     monkeypatch.setattr(intelligence_rss, "discover_trending_rss", collect)
     runner = CliRunner()
+    path = tmp_path / "rss-signals.json"
+    output_args = ["--output-file", str(path)] if save_file else []
     exported = runner.invoke(cli, [
         "intelligence", "trending-now", "--geo", "SI", "--execute",
-        "--format", "signals-json",
+        "--format", "signals-json", *output_args,
     ])
     assert exported.exit_code == 0, exported.output
-    bundle = json.loads(exported.output)
+    if save_file:
+        assert not exported.stdout
+        bundle = json.loads(path.read_bytes().decode("utf-8"))
+    else:
+        bundle = json.loads(exported.output)
+        path.write_text(exported.output, encoding="utf-8")
     expected = dict(reports[0]["trends"][0]["signal"])
     if partial:
         expected["coverage_status"] = "partial"
     assert bundle == {"signals": [expected]}
     assert TrendSignal.model_validate(expected).value is None
-    path = tmp_path / "rss-signals.json"
-    path.write_text(exported.output, encoding="utf-8")
     research = runner.invoke(cli, [
         "intelligence", "research-report", "--input", str(path), "--format", "json",
     ])
@@ -361,6 +367,14 @@ def test_cli_rss_signal_bundle_round_trips_into_offline_research(
     assert report["search_volume_estimate"] is None
     gaps = [gap for gap in report["data_gaps"] if gap["kind"] == "source_coverage"]
     assert bool(gaps) is partial
+    # Both saved formats must carry identical evidence into the M02 workflow.
+    args = ["intelligence", "cluster-keywords", "--input", str(path), "--format", "json"]
+    typed = runner.invoke(cli, args)
+    assert typed.exit_code == 0, typed.output
+    path.write_text(json.dumps(reports[0]), encoding="utf-8")
+    full = runner.invoke(cli, args)
+    assert full.exit_code == 0, full.output
+    assert json.loads(full.output) == json.loads(typed.output)
     assert provider.calls == [("SI", True)]
 
 
@@ -382,3 +396,35 @@ def test_cli_rss_signal_bundle_refuses_non_evidence(monkeypatch, status):
         status in result.output
     )
     assert '"signals"' not in result.output
+
+
+@pytest.mark.parametrize("status", [
+    "planned", "observed_empty", "provider_rate_limited", "provider_unavailable",
+    "invalid_source_shape",
+])
+def test_cluster_saved_rss_rejects_non_evidence_status(tmp_path, status):
+    report = intelligence_rss._normalize_feed([], "SI", NOW)
+    report["status"] = status
+    path = tmp_path / "rss.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    result = CliRunner().invoke(cli, [
+        "intelligence", "cluster-keywords", "--input", str(path), "--format", "json",
+    ])
+    assert result.exit_code != 0
+    assert '"clusters"' not in result.output
+
+
+@pytest.mark.parametrize("field,value", [
+    ("status", "planned"), ("country", "US"),
+    ("source_url", "https://example.org/not-rss"),
+])
+def test_cluster_saved_rss_rejects_contradictory_envelope(tmp_path, field, value):
+    report = intelligence_rss._normalize_feed([row()], "SI", NOW)
+    report[field] = value
+    path = tmp_path / "rss.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    result = CliRunner().invoke(cli, [
+        "intelligence", "cluster-keywords", "--input", str(path), "--format", "json",
+    ])
+    assert result.exit_code != 0
+    assert '"clusters"' not in result.output
