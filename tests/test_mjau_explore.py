@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from click.testing import CliRunner
@@ -556,7 +556,11 @@ def test_cli_preview_from_exported_signal_bundle(tmp_path, monkeypatch, frozen_s
     if source_id == "google_trending_now_rss":
         async def collect(geo, *, execute):
             assert geo == "SI" and execute
-            return {"status": "observed", "trends": [{"signal": s} for s in signals]}
+            # The saved RSS export now requires the real observed envelope.
+            return intelligence_rss._normalize_feed(
+                [{"keyword": s["raw_term"], "volume": s["value_label"]} for s in signals],
+                geo, NOW,
+            )
 
         monkeypatch.setattr(intelligence_rss, "discover_trending_rss", collect)
         args = ["intelligence", "trending-now", "--geo", "SI"]
@@ -686,7 +690,12 @@ def test_cli_interest_export_reuses_typed_points_offline(tmp_path, monkeypatch, 
         assert len(provider.calls) == 2
 
     path = tmp_path / "explore-signals.json"
-    path.write_text(result.stdout, encoding="utf-8")
+    saved = runner.invoke(cli, [*args, "--output-file", str(path)])
+    assert saved.exit_code == 0, saved.output
+    assert not saved.stdout
+    assert json.loads(path.read_bytes().decode("utf-8")) == bundle
+    assert "Explore interest" in saved.stderr
+    assert len(provider.calls) == 2
     research = runner.invoke(cli, ["intelligence", "research-report", "--input", str(path), "--format", "json"])
     assert research.exit_code == 0, research.output
     report = json.loads(research.stdout)
@@ -710,11 +719,14 @@ def test_cli_interest_export_refuses_nonobservations(tmp_path, monkeypatch, inte
                               provider=provider, cache=BudgetCache(tmp_path), observed_at=NOW)
 
     monkeypatch.setattr(explore, "discover_explore", discover)
+    path = tmp_path / "no-evidence.json"
     result = CliRunner().invoke(cli, ["intelligence", "explore-evidence", "--term", "Umetna inteligenca",
-                                    "--country", "SI", "--execute", "--format", "signals-json"])
+                                    "--country", "SI", "--execute", "--format", "signals-json",
+                                    "--output-file", str(path)])
     assert result.exit_code == 1, result.output
     assert not result.stdout
     assert "No exportable Explore interest evidence" in result.stderr
+    assert not path.exists()
 
 
 def test_cli_interest_export_preview_does_not_discover(monkeypatch):
@@ -727,3 +739,109 @@ def test_cli_interest_export_preview_does_not_discover(monkeypatch):
     assert result.exit_code == 1, result.output
     assert not result.stdout
     assert "requires --execute" in result.stderr
+
+
+@pytest.mark.parametrize("corruption", [
+    "scope", "mixed_batch", "duplicate_date", "unsorted_dates", "missing_value",
+    "forged_provenance", "unexplained_omission", "false_truncation",
+])
+def test_cli_interest_export_rejects_noncanonical_cached_batch(tmp_path, monkeypatch, corruption):
+    provider = Provider()
+    store = BudgetCache(tmp_path)
+    original = explore.discover_explore
+
+    async def discover(seed, *, execute, timeframe):
+        return await original(seed, execute=execute, timeframe=timeframe,
+                              provider=provider, cache=store, observed_at=NOW)
+
+    monkeypatch.setattr(explore, "discover_explore", discover)
+    runner = CliRunner()
+    args = ["intelligence", "explore-evidence", "--term", "Umetna inteligenca",
+            "--country", "SI", "--execute", "--format", "signals-json"]
+    first = runner.invoke(cli, args)
+    assert first.exit_code == 0, first.output
+    assert len(json.loads(first.stdout)["signals"]) == 3
+    seed = explore.select_seed(term="Umetna inteligenca", country="SI")
+    key = explore._cache_key(seed, "today 3-m", "interest")
+    cached = store.cached(key)
+    result = cached["result"]
+    signals = result["signals"]
+    if corruption == "scope":
+        signals[0]["sampling_scope"] = signals[0]["sampling_scope"].replace("3-m", "12-m")
+    elif corruption == "mixed_batch":
+        signals[0]["observed_at"] = "2026-11-20T11:00:00Z"
+    elif corruption == "duplicate_date":
+        signals[1] = dict(signals[0])
+    elif corruption == "unsorted_dates":
+        signals.reverse()
+    elif corruption == "missing_value":
+        signals[0].update(value=None, coverage_status="no_data")
+    elif corruption == "forged_provenance":
+        signals[0]["provenance"]["source_record_id"] = "not-issued-by-explore"
+    elif corruption == "unexplained_omission":
+        result["source_points_received"] += 1
+    else:
+        result.update(status="observed_partial", points_truncated=True)
+    store.save(key, cached, explore.CACHE_TTL_SECONDS)
+
+    repeat = runner.invoke(cli, args)
+    assert repeat.exit_code == 1, repeat.output
+    assert not repeat.stdout
+    assert "local_daily_budget_exhausted" in repeat.stderr
+    assert len(provider.calls) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("input_cap", [False, True])
+async def test_cached_interest_preserves_legitimate_truncation(tmp_path, input_cap):
+    seed = explore.select_seed(term="Umetna inteligenca", country="SI")
+    store = BudgetCache(tmp_path)
+    valid_count = 3 if input_cap else 17
+    points = [
+        {"date": (NOW.date() - timedelta(days=i)).isoformat(),
+         "value": i, "keyword": seed["term"]}
+        for i in range(1, valid_count + 1)
+    ]
+    if input_cap:
+        points.extend({"date": "invalid"} for _ in range(401 - valid_count))
+    provider = Provider(interest=points)
+    first = await explore.discover_explore(
+        seed, provider=provider, cache=store, observed_at=NOW, execute=True,
+    )
+    interest = first["interest"]
+    assert interest["status"] == "observed_partial"
+    assert interest["points_truncated"] is True
+    assert interest["source_points_received"] == (401 if input_cap else 17)
+    assert interest["source_points_rejected"] == (397 if input_cap else 0)
+    assert len(interest["signals"]) == (3 if input_cap else 16)
+    repeat = await explore.discover_explore(
+        seed, provider=provider, cache=store, observed_at=NOW, execute=True,
+    )
+    assert repeat["interest"] == {**interest, "cache_hit": True}
+    assert repeat["provider_operations_attempted"] == 0
+    assert len(provider.calls) == 2
+
+
+@pytest.mark.parametrize("destination", ["existing", "missing-parent", "wrong-format", "preview"])
+def test_cli_interest_file_preflight_does_not_discover(tmp_path, monkeypatch, destination):
+    async def unexpected(*args, **kwargs):
+        raise AssertionError("Invalid export destination must not consume provider operations")
+
+    monkeypatch.setattr(explore, "discover_explore", unexpected)
+    path = tmp_path / "existing.json"
+    path.write_bytes(b"previous capture")
+    target = tmp_path / "missing" / "new.json" if destination == "missing-parent" else path
+    if destination in ("wrong-format", "preview"):
+        target = tmp_path / "new.json"
+    args = ["intelligence", "explore-evidence", "--term", "AI agents", "--country", "SI",
+            "--format", "json" if destination == "wrong-format" else "signals-json",
+            "--output-file", str(target)]
+    if destination != "preview":
+        args.append("--execute")
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 1, result.output
+    assert not result.stdout
+    assert path.read_bytes() == b"previous capture"
+    if target != path:
+        assert not target.exists()
+    assert isinstance(result.exception, SystemExit)
