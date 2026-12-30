@@ -216,6 +216,23 @@ def test_true_observed_zero_not_missing_data():
     assert no_activity["status"] == "observed"
 
 
+@pytest.mark.parametrize(("grain", "window"), [("daily", 7), ("weekly", 4), ("monthly", 3)])
+def test_zero_recent_windows_do_not_erase_earlier_activity(grain, window):
+    rows = history([10] * window + [0] * (2 * window), grain=grain)
+    g = single(analyze_lifecycle(rows))
+    assert g["status"] == "abstained"
+    assert g["lifecycle"] == "unconfirmed_change"
+    assert g["first_positive_observed_period"] == rows[0]["period"]["start_date"]
+    assert g["comparison"]["previous_window_mean"] == 0
+    assert g["comparison"]["recent_window_mean"] == 0
+    assert g["comparison"]["recent_vs_previous_pct"] is None
+    assert "Earlier supplied periods contain measured activity" in g["reason"]
+    assert "Earlier supplied periods" in format_lifecycle_report(analyze_lifecycle(rows))
+    all_zero = single(analyze_lifecycle(history([0] * (3 * window), grain=grain)))
+    assert all_zero["lifecycle"] == "no_activity_observed"
+    assert all_zero["status"] == "observed"
+
+
 def test_single_outlier_is_not_accelerating_growth():
     values = [10] * 7 + [10, 10, 10, 150, 10, 10, 10]
     g = single(analyze_lifecycle(history(values)))
