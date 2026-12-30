@@ -2258,20 +2258,29 @@ def intelligence_lifecycle(input_file, source_ids, output_format, output_file):
 @click.option("--input", "input_file", required=True, type=click.Path(
     exists=True, dir_okay=False, path_type=Path),
     help="Bounded offline JSON with 1-120 fully typed M00 signals.")
+@click.option("--source-id", "source_ids", multiple=True,
+              help="Select exact source IDs present in the input; repeat to compare sources.")
 @click.option("--format", "output_format",
               type=click.Choice(["text", "json"]), default="text",
               show_default=True)
-def intelligence_research_report(input_file, output_format):
+@click.option("--output-file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Save the offline report to a new UTF-8 file; never overwrite existing files.")
+def intelligence_research_report(input_file, source_ids, output_format, output_file):
     """M14: read-only cross-source research, no live provider or demand score."""
     from mcp_trendpulse.intelligence_research import (
-        MAX_INPUT_BYTES, format_public_research, synthesize_public_research,
+        MAX_INPUT_BYTES, SourceSelectionError, format_public_research, synthesize_public_research,
     )
 
+    if output_file is not None and (output_file.exists() or output_file.is_symlink()
+                                   or not output_file.parent.is_dir()):
+        raise click.ClickException("Evidence destination must be a new file in an existing directory.")
     try:
         payload = _load_bounded_intelligence_file(
             input_file, MAX_INPUT_BYTES, "M14 input exceeds allowed size",
         )
-        report = synthesize_public_research(payload)
+        report = synthesize_public_research(payload, source_ids=source_ids)
+    except SourceSelectionError:
+        raise click.ClickException("Requested source IDs not present in validated input") from None
     except (OSError, UnicodeError, ValueError, TypeError, KeyError,
             OverflowError, json.JSONDecodeError):
         # Never echo source tokens, file content or potentially private paths.
@@ -2279,10 +2288,13 @@ def intelligence_research_report(input_file, output_format):
             "Invalid, unsafe or oversized offline research source JSON"
         ) from None
 
-    if output_format == "json":
-        click.echo(json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True))
+    rendered = (json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True)
+                if output_format == "json" else format_public_research(report))
+    if output_file is None:
+        click.echo(rendered)
     else:
-        click.echo(format_public_research(report))
+        _save_new_brief_report(output_file, rendered + "\n", kind=output_format,
+                               label="Offline research report")
 
 
 @intelligence.command("sources")

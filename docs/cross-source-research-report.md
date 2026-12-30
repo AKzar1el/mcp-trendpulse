@@ -31,6 +31,20 @@ Full structured report with every source's metrics and first/last periods:
 
     uv run --locked mcp-trendpulse-cli intelligence research-report --input docs/examples/mjau-m14-real-multisource-signals.json --format json
 
+To compare only selected source IDs from the same file, repeat `--source-id`:
+
+    uv run --locked mcp-trendpulse-cli intelligence research-report --input docs/examples/mjau-m14-real-multisource-signals.json --source-id npm_package_downloads --source-id pypi_package_downloads --format json
+
+The entire file is still validated against the original size, record count
+and provenance limits. Every requested ID must be present. The report's
+counts and conclusions apply only to the selected rows; `input_selection`
+in JSON records the original supplied count, excluded count and exact selected
+IDs. For this example 14 of 42 rows remain, with npm and PyPI metrics kept
+separate. Without `--source-id`, the report is unchanged.
+
+Use `--output-file` with JSON or text to save a new UTF-8 report without
+overwriting existing evidence.
+
 For fresh country-scoped Google Trending Now evidence, export a typed bundle
 directly (one explicitly opted-in, budgeted RSS request or cache hit):
 
@@ -137,7 +151,7 @@ and is processed in memory with **no provider or local database calls**.
   are also capped at 24, with exact totals and explicit flags.
   This keeps the default MCP output concise without presenting the
   excerpt as complete coverage. To inspect omitted original source
-  records, rerun the same offline CLI with a narrower input file.
+  records, rerun the same offline CLI with `--source-id` or a narrower input file.
 
 **Compact output profiling (Windows Python 3.13, 2026-11-21):**
 the previously source-backed 42-record sample generated JSON of 78,701
