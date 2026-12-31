@@ -1,7 +1,10 @@
 """Keep the approved public package/version in sync with the V3 release hold."""
 import json
+import runpy
 import tomllib
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -62,3 +65,25 @@ def test_public_metadata_excludes_retired_offer():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert all("demand brief" not in label.casefold() for label in project["urls"])
     assert all("#demand-brief" not in url for url in project["urls"].values())
+
+
+def test_scoped_release_rejects_bundled_provider_data():
+    guard = runpy.run_path(str(ROOT / "scripts/check_public_distribution.py"))
+    check = guard["assert_software_only"]
+    check({"mcp_trendpulse/server.py", "mcp_trendpulse-0.4.0.dist-info/METADATA"}, "0.4.0", "wheel")
+    with pytest.raises(AssertionError, match="non-software"):
+        check({"mcp_trendpulse/data/articles.json"}, "0.4.0", "wheel")
+    check({"mcp_trendpulse-0.4.0/README.md",
+           "mcp_trendpulse-0.4.0/src/mcp_trendpulse/server.py"}, "0.4.0", "sdist")
+    with pytest.raises(AssertionError, match="non-software"):
+        check({"mcp_trendpulse-0.4.0/src/mcp_trendpulse/data/articles.json"}, "0.4.0", "sdist")
+
+
+def test_scoped_release_status_is_explicit():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    notes = (ROOT / "docs/release-v0.4.0.md").read_text(encoding="utf-8")
+    assert "experimental local research" in readme
+    assert "not independently validated" in readme
+    assert "software-only" in notes
+    assert "0/500" in notes and "0 verified human reviews" in notes
+    assert "not authorization to redistribute" in notes

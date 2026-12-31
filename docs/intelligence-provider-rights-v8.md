@@ -40,3 +40,13 @@ CI now emits exact root/desktop lock rows and installed manifests from each exis
 ## Open gate
 
 No bulk/public commercial redistribution or release approval. Required: source-by-source exact product-use and legal/owner decision, enforce actual deletion/retention and audit backups, source attribution and original record license proof, inspect installed runtime manifests (including optional/desktop/hosted/container only with authorization), verify package artifact integrity, advisory status and dependency notice compatibility. Keep V8.01 and V8.02 genuine independent evidence gates open. V8.04 is permitted local operational hardening; V8.06 hosted review and V8.07 promotion require separate authorization.
+
+### Scoped local software release decision (2026-12-31)
+
+The owner approved a free software-only v0.4.0 package with new intelligence
+workflows explicitly experimental. No third-party data or review inputs ship,
+and no hosted production activation, V3, public/commercial data distribution,
+or provider authorization is granted. The access, source-rights, retention,
+independent human and held-out benchmark gaps above remain open; the
+software-only artifact boundary is verified separately. Local users must
+respect the terms and applicable rights of every source.

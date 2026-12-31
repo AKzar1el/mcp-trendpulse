@@ -1,8 +1,9 @@
 # TrendPulse v0.4.0 — Bounded research and evidence workflows
 
-**Release candidate (not published).** This draft describes the code integrated
-into protected main after v0.3.1, subject to the final exact-artifact checks and
-release-scope approval.
+**Scoped free local software release candidate.** On 2026-12-31 the owner
+approved packaging v0.4.0 as local software with new intelligence features
+explicitly experimental, subject to exact-artifact and protected CI checks.
+Publication is verified separately against PyPI and Official MCP Registry.
 
 ## Changes
 
@@ -27,10 +28,12 @@ release-scope approval.
 Python >=3.11.5 remains required. The experimental V3 pilot remains excluded
 from public wheel and source distributions. The source distribution omits
 the repository-only test suite; run the full suite from the Git checkout.
-Paid fallbacks and production
-hosted activation are not part of this candidate. This is not a claim of
-provider uptime, independent benchmark quality, certification or permission to
-redistribute source content. The existing published desktop wrapper remains
+Paid fallbacks, production hosted activation and V3 are outside the approved
+scope. This is a software-only distribution: no provider datasets, captures,
+review inputs or gold labels are included. Software access is not authorization to redistribute
+source content or to use any provider outside its terms. Retention and cache
+expiry do not establish deletion. No source-rights clearance, performance,
+accuracy, productivity or certification is claimed. The existing published desktop wrapper remains
 pinned to v0.3.1 until a new package has actually been published and independently
 verified.
 
@@ -40,8 +43,11 @@ The publication workflow builds the exact tag twice with the hash-pinned
 backend, then validates the same artifacts against a hash-locked runtime before
 handing them to the publisher. Before publishing, verify all protected checks, the final exact reproducible
 wheel and source archive, installed-wheel and container smoke tests, applicable
-MCP protocol and Inspector checks, and dependency/advisory status. The
-independent held-out evaluation, human review and source-rights clearance
-remain open; do not treat development tests or local synthetic acceptance as
-substitutes. Keep the V3 and hosted promotion holds intact. No registry or
-container publication is implied by this draft.
+MCP protocol and Inspector checks, and dependency/advisory status. The software-only artifact scope is checked at build time.
+Independent held-out evaluation remains **0/500**; there are **0 verified human reviews**.
+Source-rights clearance for public/commercial data use remains open. These
+are gates for validated research claims, data distribution and promotion, not
+represented as completed by this experimental local software release. Do not
+treat development tests or local synthetic acceptance as substitutes. Keep the
+V3 and hosted promotion holds intact. No registry or container publication is
+implied by this document.
