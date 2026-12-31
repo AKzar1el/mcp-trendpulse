@@ -37,6 +37,8 @@ import logging
 from collections.abc import Callable, Mapping
 from urllib.parse import quote, urljoin, urlsplit
 
+from mcp_trendpulse._blocking_workers import run_worker_with_slot
+from mcp_trendpulse._optional_callbacks import OptionalCallbackPool
 from mcp_trendpulse._safe_export import ExportCleanupError, write_text_export
 from mcp_trendpulse.config import (
     GOOGLE_NEWS_MAX_RESULTS,
@@ -396,21 +398,6 @@ tr = _ThreadLocalTrendsProxy()
 TRENDS_OPERATION_TIMEOUT_SECONDS = 30
 TRENDS_MAX_ACTIVE_WORKERS = 4
 _TRENDS_WORKER_SLOTS = threading.BoundedSemaphore(TRENDS_MAX_ACTIVE_WORKERS)
-_trends_worker_tasks: set[asyncio.Task] = set()
-
-
-def _run_trends_with_slot(slot: threading.BoundedSemaphore, invoke: Callable[[], Any]):
-    try:
-        return invoke()
-    finally:
-        # Caller cancellation cannot interrupt a synchronous TrendSpy request.
-        slot.release()
-
-
-def _finish_trends_worker(task: asyncio.Task) -> None:
-    _trends_worker_tasks.discard(task)
-    if not task.cancelled():
-        task.exception()
 
 
 async def _call_trends_async(operation: str, invoke: Callable[[], Any]):
@@ -420,14 +407,7 @@ async def _call_trends_async(operation: str, invoke: Callable[[], Any]):
         provider_metrics.count("trends_worker_saturation")
         raise ProviderUnavailableError("google_trends", operation)
     try:
-        worker = asyncio.create_task(asyncio.to_thread(_run_trends_with_slot, slot, invoke))
-    except BaseException:
-        slot.release()
-        raise
-    _trends_worker_tasks.add(worker)
-    worker.add_done_callback(_finish_trends_worker)
-    try:
-        return await asyncio.wait_for(asyncio.shield(worker), timeout=TRENDS_OPERATION_TIMEOUT_SECONDS)
+        return await run_worker_with_slot(slot, invoke, timeout=TRENDS_OPERATION_TIMEOUT_SECONDS)
     except TimeoutError as exc:
         provider_metrics.count("trends_worker_timeout")
         raise classify_provider_exception(
@@ -564,7 +544,6 @@ ProgressCallback = Callable[[float, Optional[float]], Awaitable[None]]
 GOOGLE_NEWS_OPERATION_TIMEOUT_SECONDS = 30
 GOOGLE_NEWS_MAX_INFLIGHT_OPERATIONS = 4
 _GOOGLE_NEWS_WORKER_SLOTS = threading.BoundedSemaphore(GOOGLE_NEWS_MAX_INFLIGHT_OPERATIONS)
-_google_news_worker_tasks: set[asyncio.Task] = set()
 
 def _call_google_news(client: GNews, operation: str, *args, **kwargs):
     """Run one GNews operation and normalize upstream failures."""
@@ -591,21 +570,6 @@ def _call_google_news(client: GNews, operation: str, *args, **kwargs):
         provider_metrics.observe_ms("news_feed", max(0.0, (perf_counter() - started) * 1000))
 
 
-def _call_google_news_with_worker_slot(slot: threading.BoundedSemaphore, client: GNews, operation: str, *args, **kwargs):
-    try:
-        return _call_google_news(client, operation, *args, **kwargs)
-    finally:
-        # A timed-out async caller cannot stop the already-running sync provider.
-        slot.release()
-
-
-def _finish_google_news_worker(task: asyncio.Task) -> None:
-    _google_news_worker_tasks.discard(task)
-    if not task.cancelled():
-        # Consume failures from a worker that outlived its timed-out caller.
-        task.exception()
-
-
 async def _call_google_news_async(client: GNews, operation: str, *args, **kwargs):
     """Bound both caller wait and still-running synchronous GNews operations."""
     slot = _GOOGLE_NEWS_WORKER_SLOTS
@@ -614,19 +578,8 @@ async def _call_google_news_async(client: GNews, operation: str, *args, **kwargs
         raise ProviderUnavailableError("google_news", operation)
 
     try:
-        worker = asyncio.create_task(
-            asyncio.to_thread(_call_google_news_with_worker_slot, slot, client, operation, *args, **kwargs)
-        )
-    except BaseException:
-        slot.release()
-        raise
-    # Shield the worker from caller cancellation so its slot is not reused
-    # until the blocking operation actually finishes.
-    _google_news_worker_tasks.add(worker)
-    worker.add_done_callback(_finish_google_news_worker)
-    try:
-        return await asyncio.wait_for(
-            asyncio.shield(worker),
+        return await run_worker_with_slot(
+            slot, lambda: _call_google_news(client, operation, *args, **kwargs),
             timeout=GOOGLE_NEWS_OPERATION_TIMEOUT_SECONDS,
         )
     except (TimeoutError, asyncio.TimeoutError) as exc:
@@ -647,19 +600,17 @@ ARTICLE_MAX_HTML_BYTES = 5 * 1024 * 1024
 ARTICLE_PROCESS_CONCURRENCY = 4
 ARTICLE_PROGRESS_CALLBACK_TIMEOUT_SECONDS = 5
 ARTICLE_PROGRESS_MAX_ACTIVE_TASKS = 4
-_article_progress_tasks: set[asyncio.Task] = set()
+_article_progress_pool = OptionalCallbackPool()
+_article_progress_tasks = _article_progress_pool.tasks
 ARTICLE_PREFLIGHT_TIMEOUT_SECONDS = 10
 ARTICLE_PREFLIGHT_MAX_ACTIVE_WORKERS = 4
 _ARTICLE_PREFLIGHT_WORKER_SLOTS = threading.BoundedSemaphore(ARTICLE_PREFLIGHT_MAX_ACTIVE_WORKERS)
-_article_preflight_worker_tasks: set[asyncio.Task] = set()
 ARTICLE_NLP_TIMEOUT_SECONDS = 8
 ARTICLE_NLP_MAX_ACTIVE_WORKERS = 4
 _ARTICLE_NLP_WORKER_SLOTS = threading.BoundedSemaphore(ARTICLE_NLP_MAX_ACTIVE_WORKERS)
-_article_nlp_worker_tasks: set[asyncio.Task] = set()
 ARTICLE_SCRAPER_TIMEOUT_SECONDS = 35
 ARTICLE_SCRAPER_MAX_ACTIVE_WORKERS = 4
 _ARTICLE_SCRAPER_WORKER_SLOTS = threading.BoundedSemaphore(ARTICLE_SCRAPER_MAX_ACTIVE_WORKERS)
-_article_scraper_worker_tasks: set[asyncio.Task] = set()
 _ARTICLE_RESPONSE_CHUNK_SIZE = 64 * 1024
 _UNSUPPORTED_ARTICLE_CONTENT_TYPES = {
     "application/gzip",
@@ -1094,22 +1045,6 @@ def decode_url(url: str) -> Optional[str]:
     return None
 
 
-def _run_article_preflight_with_slot(
-    slot: threading.BoundedSemaphore, operation: Callable, *args
-):
-    try:
-        return operation(*args)
-    finally:
-        # Cancelled callers do not stop DNS resolution or RSS decoding threads.
-        slot.release()
-
-
-def _finish_article_preflight_worker(task: asyncio.Task) -> None:
-    _article_preflight_worker_tasks.discard(task)
-    if not task.cancelled():
-        task.exception()
-
-
 async def _call_article_preflight(operation: Callable, *args):
     """Bound physical DNS/RSS workers, not merely time spent awaiting them."""
     slot = _ARTICLE_PREFLIGHT_WORKER_SLOTS
@@ -1117,37 +1052,12 @@ async def _call_article_preflight(operation: Callable, *args):
         provider_metrics.count("article_preflight_saturation")
         raise ValueError("Article preflight capacity exhausted.")
     try:
-        worker = asyncio.create_task(
-            asyncio.to_thread(_run_article_preflight_with_slot, slot, operation, *args)
-        )
-    except BaseException:
-        slot.release()
-        raise
-    _article_preflight_worker_tasks.add(worker)
-    worker.add_done_callback(_finish_article_preflight_worker)
-    try:
-        return await asyncio.wait_for(
-            asyncio.shield(worker), timeout=ARTICLE_PREFLIGHT_TIMEOUT_SECONDS
+        return await run_worker_with_slot(
+            slot, lambda: operation(*args), timeout=ARTICLE_PREFLIGHT_TIMEOUT_SECONDS
         )
     except (TimeoutError, asyncio.TimeoutError) as exc:
         provider_metrics.count("article_preflight_timeout")
         raise ValueError("Article preflight exceeded its deadline.") from exc
-
-
-def _run_article_scraper_with_slot(
-    slot: threading.BoundedSemaphore, url: str, target_validator: ArticleTargetValidator
-) -> newspaper.Article | None:
-    try:
-        return download_article_with_scraper(url, target_validator)
-    finally:
-        # Async cancellation cannot interrupt an already-running HTTP scraper.
-        slot.release()
-
-
-def _finish_article_scraper_worker(task: asyncio.Task) -> None:
-    _article_scraper_worker_tasks.discard(task)
-    if not task.cancelled():
-        task.exception()
 
 
 async def _download_article_with_worker_slot(
@@ -1160,16 +1070,10 @@ async def _download_article_with_worker_slot(
         _record_article_failure("worker_capacity")
         return None
     try:
-        worker = asyncio.create_task(
-            asyncio.to_thread(_run_article_scraper_with_slot, slot, url, target_validator)
+        return await run_worker_with_slot(
+            slot, lambda: download_article_with_scraper(url, target_validator),
+            timeout=ARTICLE_SCRAPER_TIMEOUT_SECONDS,
         )
-    except BaseException:
-        slot.release()
-        raise
-    _article_scraper_worker_tasks.add(worker)
-    worker.add_done_callback(_finish_article_scraper_worker)
-    try:
-        return await asyncio.wait_for(asyncio.shield(worker), timeout=ARTICLE_SCRAPER_TIMEOUT_SECONDS)
     except (TimeoutError, asyncio.TimeoutError):
         provider_metrics.count("article_scraper_timeout")
         logger.warning("Article scraper exceeded caller deadline; still-running worker remains counted")
@@ -1206,25 +1110,15 @@ async def download_article(url: str) -> newspaper.Article | None:
     return article
 
 
-def _run_article_nlp_with_slot(
-    slot: threading.BoundedSemaphore,
+def _run_article_nlp(
     article: newspaper.Article,
     nlp_runner: Callable[[newspaper.Article], None] | None = None,
 ):
-    try:
-        if nlp_runner is None:
-            article.nlp()
-        else:
-            nlp_runner(article)
-        return getattr(article, "summary", ""), getattr(article, "keywords", [])
-    finally:
-        slot.release()
-
-
-def _finish_article_nlp_worker(task: asyncio.Task) -> None:
-    _article_nlp_worker_tasks.discard(task)
-    if not task.cancelled():
-        task.exception()
+    if nlp_runner is None:
+        article.nlp()
+    else:
+        nlp_runner(article)
+    return getattr(article, "summary", ""), getattr(article, "keywords", [])
 
 
 async def _enrich_article_nlp(
@@ -1245,18 +1139,14 @@ async def _enrich_article_nlp(
         detached = copy.copy(article)
         # A shallow clone still shares the mutable keywords list.
         detached.keywords = list(getattr(article, "keywords", []) or [])
-        worker = asyncio.create_task(
-            asyncio.to_thread(_run_article_nlp_with_slot, slot, detached, nlp_runner)
-        )
     except BaseException:
         slot.release()
         raise
 
-    _article_nlp_worker_tasks.add(worker)
-    worker.add_done_callback(_finish_article_nlp_worker)
     try:
-        summary, keywords = await asyncio.wait_for(
-            asyncio.shield(worker), timeout=ARTICLE_NLP_TIMEOUT_SECONDS
+        summary, keywords = await run_worker_with_slot(
+            slot, lambda: _run_article_nlp(detached, nlp_runner),
+            timeout=ARTICLE_NLP_TIMEOUT_SECONDS,
         )
     except (TimeoutError, asyncio.TimeoutError):
         provider_metrics.count("article_nlp_timeout")
@@ -1274,28 +1164,14 @@ async def _enrich_article_nlp(
         article.keywords = keywords
 
 
-def _finish_article_progress_task(task: asyncio.Task) -> None:
-    _article_progress_tasks.discard(task)
-    if not task.cancelled():
-        task.exception()  # Consume late failures from a client that ignores cancellation.
-
-
 async def _report_article_progress_with_deadline(
     callback: ProgressCallback, completed: int, total: int
 ) -> None:
-    if len(_article_progress_tasks) >= ARTICLE_PROGRESS_MAX_ACTIVE_TASKS:
-        raise TimeoutError("Article progress callback capacity exhausted")
-    task = asyncio.create_task(callback(completed, total))
-    _article_progress_tasks.add(task)
-    task.add_done_callback(_finish_article_progress_task)
-    try:
-        done, _ = await asyncio.wait((task,), timeout=ARTICLE_PROGRESS_CALLBACK_TIMEOUT_SECONDS)
-        if not done:
-            raise TimeoutError("Article progress callback exceeded its deadline")
-        task.result()
-    finally:
-        if not task.done():
-            task.cancel()
+    await _article_progress_pool.call(
+        lambda: callback(completed, total),
+        limit=ARTICLE_PROGRESS_MAX_ACTIVE_TASKS,
+        timeout=ARTICLE_PROGRESS_CALLBACK_TIMEOUT_SECONDS,
+    )
 
 
 async def process_gnews_articles(
@@ -1311,6 +1187,10 @@ async def process_gnews_articles(
     Optionally report progress via report_progress callback.
     """
     total = len(gnews_articles)
+    if type(max_concurrency) is not int or not 1 <= max_concurrency <= ARTICLE_PROCESS_CONCURRENCY:
+        raise ValueError(f"Article concurrency must be between 1 and {ARTICLE_PROCESS_CONCURRENCY}.")
+    if total > GOOGLE_NEWS_MAX_RESULTS:
+        raise ProviderUnavailableError("google_news", "process_articles")
     if total == 0:
         return []
 
@@ -1318,72 +1198,74 @@ async def process_gnews_articles(
     if reference_now is None:
         raise ValueError("News reference time cannot be represented in UTC.")
     cutoff = reference_now - timedelta(days=period) if period is not None else None
-    semaphore = asyncio.Semaphore(max(1, max_concurrency))
     progress_lock = asyncio.Lock()
     completed_count = 0
     progress_enabled = True
 
     async def process_one(idx: int, gnews_article: dict) -> tuple[int, newspaper.Article | None]:
         nonlocal completed_count, progress_enabled
+        cancelled = False
         try:
-            async with semaphore:
-                if not isinstance(gnews_article, Mapping):
-                    logger.debug("Skipping Google News provider item %d with invalid structure", idx)
-                    return idx, None
-                raw_url = gnews_article.get("url")
-                if not isinstance(raw_url, str) or not raw_url.strip():
-                    logger.debug("Skipping Google News provider item %d with missing or invalid URL", idx)
-                    return idx, None
-                url = raw_url.strip()
-                feed_publish_date = _parse_news_publish_date(gnews_article.get("published date"))
-                if cutoff is not None and feed_publish_date is not None and (
-                    feed_publish_date < cutoff or feed_publish_date > reference_now
-                ):
-                    return idx, None
+            if not isinstance(gnews_article, Mapping):
+                logger.debug("Skipping Google News provider item %d with invalid structure", idx)
+                return idx, None
+            raw_url = gnews_article.get("url")
+            if not isinstance(raw_url, str) or not raw_url.strip():
+                logger.debug("Skipping Google News provider item %d with missing or invalid URL", idx)
+                return idx, None
+            url = raw_url.strip()
+            feed_publish_date = _parse_news_publish_date(gnews_article.get("published date"))
+            if cutoff is not None and feed_publish_date is not None and (
+                feed_publish_date < cutoff or feed_publish_date > reference_now
+            ):
+                return idx, None
 
-                try:
-                    article = await download_article(url)
-                except ValueError as exc:
-                    logger.debug(
-                        "Skipping unusable Google News provider item %s: %s",
-                        url,
-                        exc,
-                    )
-                    return idx, None
-                except Exception as exc:
-                    # One publisher transport failure must not discard other articles.
-                    logger.warning(
-                        "Skipping Google News item %d after article download error (%s)",
-                        idx,
-                        type(exc).__name__,
-                    )
-                    return idx, None
-                if article is None or not article.text:
-                    logger.debug(f"Failed to download article from {url}:\n{article}")
-                    return idx, None
-                if _is_unusable_article_page(article):
-                    logger.debug(f"Rejected unusable article page from {url}")
-                    return idx, None
+            try:
+                article = await download_article(url)
+            except ValueError as exc:
+                logger.debug(
+                    "Skipping unusable Google News provider item %s: %s",
+                    url,
+                    exc,
+                )
+                return idx, None
+            except Exception as exc:
+                # One publisher transport failure must not discard other articles.
+                logger.warning(
+                    "Skipping Google News item %d after article download error (%s)",
+                    idx,
+                    type(exc).__name__,
+                )
+                return idx, None
+            if article is None or not article.text:
+                logger.debug(f"Failed to download article from {url}:\n{article}")
+                return idx, None
+            if _is_unusable_article_page(article):
+                logger.debug(f"Rejected unusable article page from {url}")
+                return idx, None
 
-                article_publish_date = _parse_news_publish_date(getattr(article, "publish_date", None))
-                effective_publish_date = article_publish_date or feed_publish_date
-                if cutoff is not None and (
-                    effective_publish_date is None
-                    or effective_publish_date < cutoff
-                    or effective_publish_date > reference_now
-                ):
-                    return idx, None
-                if article_publish_date is None and feed_publish_date is not None:
-                    article.publish_date = feed_publish_date
+            article_publish_date = _parse_news_publish_date(getattr(article, "publish_date", None))
+            effective_publish_date = article_publish_date or feed_publish_date
+            if cutoff is not None and (
+                effective_publish_date is None
+                or effective_publish_date < cutoff
+                or effective_publish_date > reference_now
+            ):
+                return idx, None
+            if article_publish_date is None and feed_publish_date is not None:
+                article.publish_date = feed_publish_date
 
-                _restore_feed_title_if_placeholder(article, gnews_article)
-                _restore_feed_publisher_if_missing(article, gnews_article)
+            _restore_feed_title_if_placeholder(article, gnews_article)
+            _restore_feed_publisher_if_missing(article, gnews_article)
 
-                if nlp:
-                    await _enrich_article_nlp(article, idx)
-                return idx, article
+            if nlp:
+                await _enrich_article_nlp(article, idx)
+            return idx, article
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
         finally:
-            if report_progress:
+            if report_progress and not cancelled:
                 # Count completed input items, including rejected articles, in finish order.
                 async with progress_lock:
                     completed_count += 1
@@ -1401,16 +1283,29 @@ async def process_gnews_articles(
                                 type(exc).__name__,
                             )
 
-    processed = await asyncio.gather(
-        *(process_one(idx, gnews_article) for idx, gnews_article in enumerate(gnews_articles))
-    )
+    # A fixed number of runners pull the next item only after completing the
+    # previous one. No task per feed item and no semaphore-waiting task backlog.
+    indexed = iter(enumerate(gnews_articles))
+    processed: list[newspaper.Article | None] = [None] * total
 
-    articles = []
-    for idx, article in processed:
-        if article is None:
-            continue
-        articles.append(article)
-    return articles
+    async def drain() -> None:
+        for idx, item in indexed:
+            _, processed[idx] = await process_one(idx, item)
+
+    runners: list[asyncio.Task] = []
+    try:
+        for _ in range(min(total, max_concurrency)):
+            runners.append(asyncio.create_task(drain()))
+        await asyncio.gather(*runners)
+    finally:
+        # gather alone does not cancel siblings on unexpected child failure.
+        for runner in runners:
+            if not runner.done():
+                runner.cancel()
+        if runners:
+            await asyncio.gather(*runners, return_exceptions=True)
+
+    return [article for article in processed if article is not None]
 
 
 async def _rss_headlines_from_feed(

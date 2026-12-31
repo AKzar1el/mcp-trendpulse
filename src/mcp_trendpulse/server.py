@@ -1,4 +1,3 @@
-import asyncio
 import json
 import re
 from datetime import datetime
@@ -10,6 +9,7 @@ from fastmcp.server.middleware.logging import LoggingMiddleware
 from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
 from fastmcp.server.middleware.error_handling import ErrorHandlingMiddleware
 from pydantic import BaseModel, Field, model_serializer
+from mcp_trendpulse._optional_callbacks import OptionalCallbackPool
 from mcp_trendpulse.config import GOOGLE_NEWS_MAX_RESULTS, GOOGLE_TRENDS_MAX_RESULTS, load_environment
 from mcp_trendpulse.news import BrowserManager, _enrich_article_nlp, normalize_trending_geo
 from mcp_trendpulse.middleware import ProviderErrorMiddleware
@@ -244,32 +244,38 @@ SUMMARY_FALLBACK_MAX_CHARS = 1_200
 ARTICLE_SAMPLING_MAX_SOURCE_CHARS = 8_000
 ARTICLE_SAMPLING_TIMEOUT_SECONDS = 8.0
 ARTICLE_SAMPLING_MAX_INFLIGHT = 4
-_active_sampling_tasks: set[asyncio.Task[Any]] = set()
+_sampling_pool = OptionalCallbackPool()
+_active_sampling_tasks = _sampling_pool.tasks
 _SUMMARY_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 
 
-def _finish_sampling_task(task: asyncio.Task[Any]) -> None:
-    _active_sampling_tasks.discard(task)
-    if not task.cancelled():
-        task.exception()  # Consume late failures from clients that ignore cancellation.
-
-
 async def _sample_with_deadline(ctx: Context, prompt: str) -> Any:
-    # A non-cooperative sampling client must not block a tool call indefinitely
-    # or accumulate an unbounded number of detached tasks.
-    if len(_active_sampling_tasks) >= ARTICLE_SAMPLING_MAX_INFLIGHT:
-        raise TimeoutError("LLM sampling capacity is exhausted")
-    task = asyncio.create_task(ctx.sample(prompt))
-    _active_sampling_tasks.add(task)
-    task.add_done_callback(_finish_sampling_task)
+    return await _sampling_pool.call(
+        lambda: ctx.sample(prompt),
+        limit=ARTICLE_SAMPLING_MAX_INFLIGHT, timeout=ARTICLE_SAMPLING_TIMEOUT_SECONDS,
+    )
+
+
+ARTICLE_DIAGNOSTIC_TIMEOUT_SECONDS = 1.0
+ARTICLE_DIAGNOSTIC_MAX_INFLIGHT = 4
+_diagnostic_pool = OptionalCallbackPool()
+
+
+async def _sampling_diagnostic(ctx: Context, *, empty: bool) -> None:
+    """Best-effort fixed-message notification, never raw exception content."""
     try:
-        done, _ = await asyncio.wait((task,), timeout=ARTICLE_SAMPLING_TIMEOUT_SECONDS)
-        if not done:
-            raise TimeoutError("LLM sampling exceeded its deadline")
-        return task.result()
-    finally:
-        if not task.done():
-            task.cancel()
+        async def notify() -> None:
+            if empty:
+                await ctx.warning("LLM Sampling response is empty. Unable to summarize article.")
+            else:
+                await ctx.debug("LLM sampling unavailable; using local summary fallback.")
+
+        await _diagnostic_pool.call(
+            notify, limit=ARTICLE_DIAGNOSTIC_MAX_INFLIGHT,
+            timeout=ARTICLE_DIAGNOSTIC_TIMEOUT_SECONDS,
+        )
+    except Exception:
+        pass
 
 
 def extractive_summary_fallback(article_text: str) -> str:
@@ -331,8 +337,8 @@ async def llm_summarize_article(article: Article, ctx: Context) -> bool:
             response = await _sample_with_deadline(ctx, prompt)
             summary = getattr(response, "text", None)
             if not isinstance(summary, str) or not summary.strip():
-                await ctx.warning("LLM Sampling response is empty. Unable to summarize article.")
                 article.summary = "No summary available."
+                await _sampling_diagnostic(ctx, empty=True)
                 return False
             else:
                 summary = summary.strip()
@@ -342,12 +348,9 @@ async def llm_summarize_article(article: Article, ctx: Context) -> bool:
                     summary = summary[: SUMMARY_FALLBACK_MAX_CHARS - 3].rstrip() + "..."
                 article.summary = summary
                 return True
-        except Exception as err:
+        except Exception:
             article.summary = "No summary available."
-            try:
-                await ctx.debug(f"Failed to use LLM sampling for article summary:\n{err.args}")
-            except Exception:
-                pass
+            await _sampling_diagnostic(ctx, empty=False)
             return False
     else:
         article.summary = "No summary available."
@@ -356,38 +359,21 @@ async def llm_summarize_article(article: Article, ctx: Context) -> bool:
 
 ARTICLE_PROGRESS_REPORT_TIMEOUT_SECONDS = 5
 ARTICLE_PROGRESS_REPORT_MAX_INFLIGHT = 4
-_active_progress_tasks: set[asyncio.Task[Any]] = set()
-
-
-def _finish_progress_task(task: asyncio.Task[Any]) -> None:
-    _active_progress_tasks.discard(task)
-    if not task.cancelled():
-        task.exception()  # Consume late failures if a client ignores cancellation.
+_progress_pool = OptionalCallbackPool()
+_active_progress_tasks = _progress_pool.tasks
 
 
 async def _report_article_progress(ctx: Context, progress: float, total: float | None) -> bool:
     """Best-effort session reporting must not delay the article response indefinitely."""
-    if len(_active_progress_tasks) >= ARTICLE_PROGRESS_REPORT_MAX_INFLIGHT:
-        return False
     try:
-        task = asyncio.create_task(ctx.report_progress(progress, total))
-    except Exception:
-        return False
-    _active_progress_tasks.add(task)
-    task.add_done_callback(_finish_progress_task)
-    try:
-        done, _ = await asyncio.wait((task,), timeout=ARTICLE_PROGRESS_REPORT_TIMEOUT_SECONDS)
-        if not done:
-            return False
-        if task.cancelled():
-            return False
-        task.result()
+        await _progress_pool.call(
+            lambda: ctx.report_progress(progress, total),
+            limit=ARTICLE_PROGRESS_REPORT_MAX_INFLIGHT,
+            timeout=ARTICLE_PROGRESS_REPORT_TIMEOUT_SECONDS,
+        )
         return True
     except Exception:
         return False
-    finally:
-        if not task.done():
-            task.cancel()
 
 
 async def summarize_articles(articles: list[Article], ctx: Context, *, report_progress: bool = True) -> None:
