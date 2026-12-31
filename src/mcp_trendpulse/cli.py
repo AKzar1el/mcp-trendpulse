@@ -2523,17 +2523,6 @@ def intelligence_concept_validate(concept, stack_tag, dataset_id, devpost_urls, 
     click.echo(json.dumps(response, ensure_ascii=False, sort_keys=True))
 
 
-def _load_bounded_intelligence_file(path: Path, max_bytes: int, size_error: str):
-    from mcp_trendpulse.evidence_json import load_evidence_json, open_regular_evidence
-
-    # Bound the read itself rather than trusting a potentially stale file size.
-    with open_regular_evidence(path) as (handle, _):
-        raw = handle.read(max_bytes + 1)
-    if len(raw) > max_bytes:
-        raise ValueError(size_error)
-    return load_evidence_json(raw)
-
-
 @intelligence.command("adaptive-hunt")
 @click.option("--topic", required=True)
 @click.option("--source", "sources", multiple=True)
