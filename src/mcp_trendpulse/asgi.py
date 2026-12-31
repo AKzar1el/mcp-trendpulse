@@ -260,6 +260,16 @@ def create_app(
     # http_app() reads server.auth. Pass the provider directly to the same
     # SDK factory instead of temporarily mutating a shared server object;
     # concurrent application construction must not swap auth policies.
+    # FastMCP 3.4.18 makes the unset setting None, but its direct factory
+    # requires a concrete bool/"auto". Keep the outer guard and configure
+    # the inner guard with the same explicit allowlists when unset.
+    protection = fastmcp.settings.http_host_origin_protection
+    allowed_hosts = fastmcp.settings.http_allowed_hosts
+    allowed_origins = fastmcp.settings.http_allowed_origins
+    if protection is None:
+        protection = True
+        allowed_hosts = list(settings.allowed_hosts)
+        allowed_origins = list(settings.allowed_origins)
     mcp_app = create_streamable_http_app(
         server=hosted_mcp,
         streamable_http_path=settings.path,
@@ -267,9 +277,9 @@ def create_app(
         stateless_http=True,
         json_response=fastmcp.settings.json_response,
         debug=fastmcp.settings.debug,
-        host_origin_protection=fastmcp.settings.http_host_origin_protection,
-        allowed_hosts=fastmcp.settings.http_allowed_hosts,
-        allowed_origins=fastmcp.settings.http_allowed_origins,
+        host_origin_protection=protection,
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
     )
 
     mcp_app.state.trendpulse_sampling_enabled = False
