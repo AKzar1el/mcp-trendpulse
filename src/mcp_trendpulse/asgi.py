@@ -111,10 +111,13 @@ class TrendPulseRemoteASGI:
             await self.inner_app(scope, receive, send_with_request_id)
         finally:
             if self._is_mcp_path(path):
+                method = scope.get("method", "")
+                if method not in ("GET", "POST", "DELETE", "HEAD", "OPTIONS", "PUT", "PATCH", "CONNECT", "TRACE"):
+                    method = "OTHER"
                 logger.info(
                     "mcp_http_request request_id=%s method=%s status=%s duration_ms=%.1f auth=%s",
                     request_id,
-                    scope.get("method", ""),
+                    method,
                     status_code,
                     (perf_counter() - started) * 1000,
                     self.auth_settings.mode,

@@ -11,6 +11,7 @@ from typing import Any
 
 from fastmcp import FastMCP
 
+from mcp_trendpulse._transport_log_privacy import transport_log_privacy
 from mcp_trendpulse.intelligence_core import collect, plan_source, source_catalog
 from mcp_trendpulse.intelligence_jobs import normalize_jobs, extract_job_pains
 
@@ -430,7 +431,8 @@ def intelligence_hf_catalog(
 
 
 def main() -> None:
-    intel_mcp.run()
+    with transport_log_privacy():
+        intel_mcp.run()
 
 
 if __name__ == "__main__":
