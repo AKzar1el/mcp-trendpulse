@@ -10,6 +10,7 @@ from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
 from fastmcp.server.middleware.error_handling import ErrorHandlingMiddleware
 from pydantic import BaseModel, Field, model_serializer
 from mcp_trendpulse._optional_callbacks import OptionalCallbackPool
+from mcp_trendpulse._transport_log_privacy import transport_log_privacy
 from mcp_trendpulse.config import GOOGLE_NEWS_MAX_RESULTS, GOOGLE_TRENDS_MAX_RESULTS, load_environment
 from mcp_trendpulse.news import BrowserManager, _enrich_article_nlp, normalize_trending_geo
 from mcp_trendpulse.middleware import ProviderErrorMiddleware
@@ -185,10 +186,10 @@ mcp = FastMCP(
 )
 
 mcp.add_middleware(ProviderErrorMiddleware())
-mcp.add_middleware(ErrorHandlingMiddleware())  # Handle errors first
+mcp.add_middleware(ErrorHandlingMiddleware(include_traceback=False))  # Preserve protocol error mapping
 mcp.add_middleware(RateLimitingMiddleware(max_requests_per_second=50))
 mcp.add_middleware(TimingMiddleware())  # Time actual execution
-mcp.add_middleware(LoggingMiddleware())  # Log everything
+mcp.add_middleware(LoggingMiddleware(include_payloads=False))  # Protocol metadata only
 
 READ_ONLY_OPEN_WORLD_ANNOTATIONS = {
     "readOnlyHint": True,
@@ -1038,4 +1039,5 @@ async def get_categories(
 
 
 def main():
-    mcp.run()
+    with transport_log_privacy():
+        mcp.run()

@@ -502,8 +502,8 @@ def get_scraper():
             scraper_instance.proxies = {}
             scraper_instance.mount("http://", ArticlePinnedHTTPAdapter())
             scraper_instance.mount("https://", ArticlePinnedHTTPAdapter())
-        except Exception as e:
-            logger.error(f"Failed to initialize cloudscraper: {e}")
+        except Exception:
+            logger.error("Failed to initialize article scraper")
             return None
         _scraper_local.instance = scraper_instance
     return scraper_instance
@@ -1067,9 +1067,9 @@ def decode_url(url: str) -> Optional[str]:
             if decoded_url.get("status") or decoded_url.get("success") is True:
                 return decoded_url["decoded_url"]
             else:
-                logger.debug("Failed to decode Google News RSS link:")
-        except Exception as err:
-            logger.warning(f"Error while decoding url {url}\n {err.args}")
+                logger.debug("Failed to decode Google News RSS link")
+        except Exception:
+            logger.warning("Google News RSS link decoding failed")
     return None
 
 
@@ -1250,12 +1250,8 @@ async def process_gnews_articles(
 
             try:
                 article = await download_article(url)
-            except ValueError as exc:
-                logger.debug(
-                    "Skipping unusable Google News provider item %s: %s",
-                    url,
-                    exc,
-                )
+            except ValueError:
+                logger.debug("Skipping unusable Google News provider item %d", idx)
                 return idx, None
             except Exception as exc:
                 # One publisher transport failure must not discard other articles.
@@ -1266,10 +1262,10 @@ async def process_gnews_articles(
                 )
                 return idx, None
             if article is None or not article.text:
-                logger.debug(f"Failed to download article from {url}:\n{article}")
+                logger.debug("Google News item %d did not yield article text", idx)
                 return idx, None
             if _is_unusable_article_page(article):
-                logger.debug(f"Rejected unusable article page from {url}")
+                logger.debug("Rejected unusable article page")
                 return idx, None
 
             article_publish_date = _parse_news_publish_date(getattr(article, "publish_date", None))
@@ -1458,7 +1454,7 @@ async def get_news_by_keyword(
     google_news = _new_google_news(period, max_results)
     gnews_articles = await _call_google_news_async(google_news, "get_news", keyword)
     if not gnews_articles:
-        logger.debug(f"No articles found for keyword '{keyword}' in the last {period} days.")
+        logger.debug("No articles found for keyword lookup")
         return []
     return await process_gnews_articles(
         gnews_articles,
@@ -1509,7 +1505,7 @@ async def get_news_by_location(
     if not gnews_articles:
         gnews_articles = await _call_google_news_async(google_news, "get_news", location)
     if not gnews_articles:
-        logger.debug(f"No articles found for location '{location}' in the last {period} days.")
+        logger.debug("No articles found for location lookup")
         return []
     return await process_gnews_articles(
         gnews_articles,
@@ -1543,7 +1539,7 @@ async def get_news_by_topic(
     google_news = _new_google_news(period, max_results)
     gnews_articles = await _call_google_news_async(google_news, "get_news_by_topic", topic)
     if not gnews_articles:
-        logger.debug(f"No articles found for topic '{topic}' in the last {period} days.")
+        logger.debug("No articles found for topic lookup")
         return []
     return await process_gnews_articles(
         gnews_articles,
@@ -2176,7 +2172,7 @@ async def get_news_by_site(
     google_news = _new_google_news(period, max_results)
     gnews_articles = await _call_google_news_async(google_news, "get_news_by_site", site)
     if not gnews_articles:
-        logger.debug(f"No articles found for site '{site}' in the last {period} days.")
+        logger.debug("No articles found for publisher site lookup")
         return []
     return await process_gnews_articles(
         gnews_articles,
