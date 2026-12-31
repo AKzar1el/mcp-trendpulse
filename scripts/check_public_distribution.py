@@ -38,6 +38,8 @@ def verify(dist_dir: Path) -> dict[str, object]:
         metadata = email.message_from_bytes(wheel.read(metadata_name))
         assert metadata["Version"] == version
         assert metadata["Requires-Python"] == ">=3.11.5"
+        project_urls = metadata.get_all("Project-URL", [])
+        assert not any("demand brief," in url.casefold() or "#demand-brief" in url for url in project_urls)
         requirements = [r.lower() for r in metadata.get_all("Requires-Dist", [])]
         assert any(r.startswith("soupsieve>=4.0.0") for r in requirements)
         assert any(r.startswith("opentelemetry-api>=1.45.2") for r in requirements)
@@ -58,7 +60,9 @@ def verify(dist_dir: Path) -> dict[str, object]:
     with tarfile.open(sdists[0], "r:gz") as archive:
         sources = {m.name for m in archive.getmembers() if m.isfile()}
         assert not any("/mjau_v3/" in n for n in sources)
-        assert not any("/test_mjau_v3" in n for n in sources)
+        # The repository-only suite requires CI, manifests, docs and the
+        # unreleased V3 pilot; distributing a partial suite breaks sdist tests.
+        assert not any("/tests/" in n for n in sources)
         assert not any("/tools/mcp-conformance/" in n for n in sources)
         assert any(x.endswith("/src/mcp_trendpulse/mjau_v2/endoflife_release.py") for x in sources)
         assert any(x.endswith("/src/mcp_trendpulse/intelligence_mcp.py") for x in sources)
@@ -71,6 +75,7 @@ def verify(dist_dir: Path) -> dict[str, object]:
         "version": version,
         "public_wheel_python_modules": wheel_python_count,
         "public_sdist_entries": len(sources),
+        "public_sdist_repo_tests_included": False,
         "v3_in_public_distribution": False,
         "v3_kept_in_repository": True,
         "security_dependency_floors_enforced": True,

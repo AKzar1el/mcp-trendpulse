@@ -32,7 +32,7 @@ def test_public_package_excludes_unreleased_v3_pilot():
     assert "prune src/mcp_trendpulse/mjau_v3" in (
         ROOT / "MANIFEST.in"
     ).read_text(encoding="utf-8")
-    assert "recursive-exclude tests test_mjau_v3*.py" in (
+    assert "prune tests" in (
         ROOT / "MANIFEST.in"
     ).read_text(encoding="utf-8")
     assert (ROOT / "src/mcp_trendpulse/mjau_v3/mcp.py").is_file()
@@ -57,3 +57,8 @@ def test_publish_uses_exact_checked_distribution_and_locked_runtime():
     assert text.index("scripts/verify_packaged_contracts.py") < upload
     assert text.index("scripts/audit_release_dependencies.py --mode wheel-smoke") < upload
     assert text.index("Download package distributions") > upload
+
+def test_public_metadata_excludes_retired_offer():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert all("demand brief" not in label.casefold() for label in project["urls"])
+    assert all("#demand-brief" not in url for url in project["urls"].values())
