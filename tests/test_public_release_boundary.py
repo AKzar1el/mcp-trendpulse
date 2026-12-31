@@ -43,5 +43,6 @@ def test_public_build_workflows_gate_artifacts_before_publish():
     for filename in ["ci.yml", "publish.yml"]:
         text = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
         assert step in text
-        assert text.index(step) > text.index("uv build")
+        build = "scripts/build_reproducible.py --output dist" if filename == "ci.yml" else "uv build"
+        assert text.index(step) > text.index(build)
         assert text.index(step) < text.index("twine check")

@@ -59,6 +59,7 @@ def verify(dist_dir: Path) -> dict[str, object]:
         sources = {m.name for m in archive.getmembers() if m.isfile()}
         assert not any("/mjau_v3/" in n for n in sources)
         assert not any("/test_mjau_v3" in n for n in sources)
+        assert not any("/tools/mcp-conformance/" in n for n in sources)
         assert any(x.endswith("/src/mcp_trendpulse/mjau_v2/endoflife_release.py") for x in sources)
         assert any(x.endswith("/src/mcp_trendpulse/intelligence_mcp.py") for x in sources)
 
