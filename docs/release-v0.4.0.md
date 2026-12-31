@@ -25,7 +25,9 @@ release-scope approval.
 ## Compatibility and scope
 
 Python >=3.11.5 remains required. The experimental V3 pilot remains excluded
-from public wheel and source distributions. Paid fallbacks and production
+from public wheel and source distributions. The source distribution omits
+the repository-only test suite; run the full suite from the Git checkout.
+Paid fallbacks and production
 hosted activation are not part of this candidate. This is not a claim of
 provider uptime, independent benchmark quality, certification or permission to
 redistribute source content. The existing published desktop wrapper remains

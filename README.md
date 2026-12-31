@@ -377,7 +377,7 @@ topic
 trending
 ```
 
-`brief-pack` emits the deterministic trend/growth evidence table used for Demand Brief fulfillment. It intentionally leaves the final interpretation and recommendations to the human-produced brief.
+`brief-pack` emits a deterministic trend/growth evidence table for demand research. It intentionally leaves the final interpretation and recommendations to the human-produced brief.
 
 For a source-checkout workflow that consumes evidence programmatically, choose JSON instead of the default Markdown:
 
@@ -385,7 +385,7 @@ For a source-checkout workflow that consumes evidence programmatically, choose J
 uv run mcp-trendpulse-cli brief-pack --keyword "ChatGPT" --keyword "Claude" --market US --format json --output-file evidence.json
 ```
 
-`--output-file` writes a **new UTF-8 file** without shell redirection and refuses to overwrite existing evidence. It supports JSON, CSV and Markdown; Watch JSON retains its dedicated `--watch-evidence-file` option. The JSON includes source attribution, the shared timeframe, per-market latest observation dates, numeric indices/growth percentages (or `null` when unavailable), and warnings about stale or malformed evidence. Indices are normalized **within each market request**; they are not search volume and should not be directly compared across markets. The command fetches Google Trends data but does not generate recommendations or send a Demand Brief.
+`--output-file` writes a **new UTF-8 file** without shell redirection and refuses to overwrite existing evidence. It supports JSON, CSV and Markdown; Watch JSON retains its dedicated `--watch-evidence-file` option. The JSON includes source attribution, the shared timeframe, per-market latest observation dates, numeric indices/growth percentages (or `null` when unavailable), and warnings about stale or malformed evidence. Indices are normalized **within each market request**; they are not search volume and should not be directly compared across markets. The command fetches Google Trends data but does not generate recommendations or distribute reports.
 
 **Source checkout only:** To turn an existing saved Demand Brief evidence file into a concrete, provider-free gap checklist, run `uv run --no-sync mcp-trendpulse-cli brief-review --evidence evidence.json --format checklist --output-file evidence-gaps.md`. It lists exact missing-primary-evidence keywords, failed markets with unknown (not zero) coverage, missing growth, saved warning counts, and optional stale/future observations when `--as-of` and `--max-age-days` are provided. It never contacts Google, reveals raw provider failure messages, or automatically retries a rate limit. The new Markdown file is not a verified demand report or permission to bypass quotas; the usual review exit codes 0/2/1 apply.
 
