@@ -19,10 +19,10 @@ def row(health, source, **kwargs):
 
 def test_catalog_coverage_and_no_observed_sources_at_start():
     assert CATALOG_SOURCES == {item["id"] for item in core.source_catalog()}
-    assert len(SOURCES) == 28
+    assert len(SOURCES) == 31
     health = SourceHealth()
     report = health.snapshot()
-    assert len(report["sources"]) == 28
+    assert len(report["sources"]) == 31
     assert all(r["status"] == "no_completion_observed" for r in report["sources"])
     assert not report["provider_health_verified"] and not report["source_data_freshness_verified"]
 
@@ -113,7 +113,7 @@ def test_real_catalog_boundary_separates_cache_budget_cooldown(monkeypatch, tmp_
 
 @pytest.mark.parametrize("kind,outcome", [
     ("429", "rate_limited"), ("503", "http_error"), ("transport", "transport_or_decode_error"),
-    ("oversize", "collection_rejected"),
+    ("oversize", "invalid_source_shape"),
 ])
 def test_catalog_error_boundary_and_cached_failure_do_not_imply_observation(
     monkeypatch, tmp_path, kind, outcome
@@ -136,12 +136,13 @@ def test_catalog_error_boundary_and_cached_failure_do_not_imply_observation(
     monkeypatch.setattr(core, "build_opener", lambda *_: Opener())
     plan = core.plan_source("gleif", keyword="private query sentinel")
     store = core.BudgetCache(tmp_path)
+    first = core.collect(plan, cache=store, fetch=True)
     if kind == "oversize":
-        with pytest.raises(core.IntelligenceError):
-            core.collect(plan, cache=store, fetch=True)
+        assert first["status"] == "invalid_source_shape"
+        assert first["failure_class"] == "response_too_large"
     else:
-        assert core.collect(plan, cache=store, fetch=True)["status"] == "unavailable"
-        assert core.collect(plan, cache=store, fetch=True)["cache_hit"]
+        assert first["status"] == "unavailable"
+    assert core.collect(plan, cache=store, fetch=True)["cache_hit"]
     result = row(health, "gleif")
     assert result["last_completion_outcome"] == outcome
     assert result["last_positive_completion_age_seconds"] is None
