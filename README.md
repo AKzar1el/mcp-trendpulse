@@ -579,7 +579,7 @@ the evidence more conclusive or change provider request quotas.
 
 ### Local V1/V2/V3 unified testing (source checkout only)
 
-For **supervised local evaluation** of all 16 community + 17 intelligence +
+For **supervised local evaluation** of all 16 community + 19 intelligence +
 2 MJAU V3 tools through a **single** stdio MCP client, explicitly run:
 
 ```bash
@@ -588,7 +588,7 @@ python -m mcp_trendpulse.mjau_v3.unified_mcp
 
 This is deliberately **excluded from the public package** and must not be
 registered, automatically started, or exposed on a public endpoint. It does
-not replace the default 16/33-tool servers or deploy V3. V3 remains plan-only
+not replace the default 16/35-tool servers or deploy V3. V3 remains plan-only
 unless a user explicitly chooses `execute=True`, and source-rights and
 independent evaluation gates remain open. See the
 [combined MCP acceptance protocol](docs/qa/trendpulse-unified-v123-acceptance-20261123.md).
@@ -600,7 +600,7 @@ and per-original-feed
 remain open; passing automated tests does not satisfy either gate.
 
 For repeated local research, **keep the one client-managed stdio process
-connected** rather than launching a new 35-tool Python server for every
+connected** rather than launching a new 37-tool Python server for every
 question. Cold startup is dominated by shared FastMCP and V1 community
 imports, not by registering the two V3 tools. This is a workflow improvement,
 not a claim that V3 accelerates a direct first-time provider API lookup.
@@ -611,11 +611,11 @@ python scripts/measure_unified_cold_start.py --rounds 3
 python scripts/measure_unified_warm_dispatch.py
 ```
 
-The diagnostic alternates the full 35-tool import with the separate
+The diagnostic alternates the full 37-tool import with the separate
 `python -m mcp_trendpulse.mjau_v3.mcp` **V3-only** two-tool import.
 Those modes have different capabilities and must not be called equivalent
 A/B research workflows. For actual integrated tasks, continue using the
-35-tool entrypoint above. The [startup attribution report](docs/qa/v3-startup-attribution-20261123.md)
+37-tool entrypoint above. The [startup attribution report](docs/qa/v3-startup-attribution-20261123.md)
 records the observed bounds and remaining limits.
 
 ChatGPT web needs a separately authenticated remote MCP connection or secure

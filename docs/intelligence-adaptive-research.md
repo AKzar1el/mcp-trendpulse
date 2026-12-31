@@ -7,3 +7,5 @@ The default hunter keeps five results per source and the original source selecti
 Optional checkpointing requires an opaque session identifier and a trusted local directory. It stores only bounded hashes, counts and statuses, not raw query text, source titles, records or credentials. Hashes are not anonymity or encryption: keep the file and backups private. Up to 128 sessions and 10 versions per session are retained; a new session fails closed when capacity is reached. No other session is automatically deleted. This is a local-only feature, not a hosted tenant-isolation mechanism or a scheduler.
 
 Results describe collected previews, not population coverage or confirmed buyer intent. No paid provider or automatic network execution is introduced.
+
+Use `mcp-trendpulse-cli intelligence adaptive-hunt --topic "battery recycling" --source openalex` for offline planning. Only the local CLI exposes optional session checkpointing; the optional MCP `intelligence_hunt_current` supports depth and adaptive passes without session history.

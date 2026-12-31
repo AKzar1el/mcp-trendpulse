@@ -38,6 +38,8 @@ TOOLS = {
     "intelligence_repository_star_history",
     "intelligence_release_lifecycle",
     "intelligence_hf_catalog",
+    "intelligence_review_devpost_candidates",
+    "intelligence_validate_concept",
 }
 FAKE_TOKEN = "SYNTHETIC_OFFLINE_E2E_TOKEN_NOT_A_PROVIDER_KEY"
 
@@ -115,7 +117,30 @@ async def exercise(mode: str, result_path: Path) -> int:
                     schema = json.dumps(tool.inputSchema).lower()
                     if '"api_key"' in schema or '"secret"' in schema or '"token"' in schema:
                         raise AssertionError("Secret-bearing MCP argument schema exposed")
-                checked.append({"case": "initialize_discover_seventeen_read_only_tools", "ok": True})
+                checked.append({"case": "initialize_discover_nineteen_read_only_tools", "ok": True})
+                concept = await _call(session, "intelligence_validate_concept", {
+                    "concept": "browser agent prompt injection", "execute": False,
+                })
+                adaptive = await _call(session, "intelligence_hunt_current", {
+                    "topics": ["battery recycling"], "sources": ["openalex"],
+                    "adaptive_passes": 2, "request_budget": 2, "execute": False,
+                })
+                diligence = await _call(session, "intelligence_review_devpost_candidates", {
+                    "candidates": [{"id": "fixture", "name": "Fixture",
+                                    "devpost_url": "https://devpost.com/software/fixture-demo",
+                                    "repo_url": "https://github.com/example/fixture",
+                                    "problem": "A reproducible workflow problem", "product_type": "github_repo",
+                                    "geography": "US", "buyer_hypothesis": "Example operators",
+                                    "search_terms": ["workflow reliability"]}], "evidence": [],
+                })
+                if (concept.get("network_performed") is not False
+                        or concept.get("community_sources_always_considered") is not True
+                        or adaptive.get("network_performed") is not False
+                        or adaptive.get("session_written") is not False
+                        or diligence.get("network_performed") is not False
+                        or diligence["results"][0]["success_probability"] is not None):
+                    raise AssertionError("Research plan-only or evidence boundary regressed")
+                checked.append({"case": "bounded_research_and_offline_diligence", "ok": True})
                 a03 = await _call(session, "intelligence_dependency_graph", {
                     "ecosystem": "npm", "package": "is-odd", "version": "3.0.1",
                     "execute": False,

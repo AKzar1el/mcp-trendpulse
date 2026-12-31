@@ -5,6 +5,8 @@ import sqlite3
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from fastmcp import Client
+from mcp_trendpulse.intelligence_mcp import intel_mcp
 
 from mcp_trendpulse import intelligence_hunter as hunter
 from mcp_trendpulse.intelligence_core import DailyBudgetExceeded, IntelligenceError, plan_source
@@ -153,3 +155,19 @@ def test_history_separates_configurations_without_storing_raw_evidence(monkeypat
     with sqlite3.connect(store) as conn:
         assert conn.execute("SELECT COUNT(*) FROM hunter_snapshots").fetchone()[0] == 2
     assert b"Battery recycling workflow" not in store.read_bytes()
+
+
+async def test_mcp_advertises_bounds_and_preserves_plan_only_behavior():
+    async with Client(intel_mcp) as client:
+        tool = next(t for t in await client.list_tools() if t.name == "intelligence_hunt_current")
+        properties = tool.inputSchema["properties"]
+        assert properties["lookback_days"]["minimum"] == 7
+        assert properties["lookback_days"]["maximum"] == 90
+        assert properties["sample_limit"]["minimum"] == 1
+        assert properties["sample_limit"]["maximum"] == 10
+        response = await client.call_tool("intelligence_hunt_current", {
+            "topics": ["battery recycling"], "sources": ["openalex"],
+            "sample_limit": 10, "relevance_first": True,
+        })
+    assert response.structured_content["network_performed"] is False
+    assert response.structured_content["requested_sample_limit_per_source"] == 10

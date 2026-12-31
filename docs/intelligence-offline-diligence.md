@@ -5,3 +5,5 @@
 `canonical_doi` normalizes a bounded common DOI syntax for later exact matching. It does not resolve links, merge fuzzy matches or verify the source publication.
 
 Both internal functions are available for local composition. They do not register new hosted tools or change default collection behavior. Public interfaces and provider permissions require their own verification.
+
+The optional local intelligence MCP exposes `intelligence_review_devpost_candidates`; the hosted tool catalog is unchanged.

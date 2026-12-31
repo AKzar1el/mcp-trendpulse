@@ -41,7 +41,7 @@ def test_intel_cli_offline_ats_file(tmp_path):
 async def test_intel_mcp_is_separate_and_readonly():
     async with Client(intel_mcp) as client:
         tools = {tool.name: tool for tool in await client.list_tools()}
-        assert len(tools) == 17
+        assert len(tools) == 19
         assert set(tools) == {
             "intelligence_source_catalog", "intelligence_plan",
             "intelligence_collect", "intelligence_analyze_job_postings",
@@ -53,6 +53,8 @@ async def test_intel_mcp_is_separate_and_readonly():
             "intelligence_repository_star_history",
             "intelligence_release_lifecycle",
             "intelligence_hf_catalog",
+            "intelligence_review_devpost_candidates",
+            "intelligence_validate_concept",
         }
         for tool in tools.values():
             assert tool.annotations.readOnlyHint is True
@@ -278,3 +280,27 @@ def test_discover_cli_plan_only_and_history_gate(monkeypatch):
     ])
     assert bad.exit_code != 0
     assert "--record-history requires --execute" in bad.output
+
+
+async def test_devpost_diligence_mcp_is_offline_and_does_not_infer_success():
+    candidate = {"id": "fixture", "name": "Fixture", "devpost_url": "https://devpost.com/software/fixture-demo",
+                 "repo_url": "https://github.com/example/fixture", "problem": "A reproducible workflow problem",
+                 "product_type": "github_repo", "geography": "US", "buyer_hypothesis": "Example operators",
+                 "search_terms": ["workflow reliability"]}
+    async with Client(intel_mcp) as client:
+        response = await client.call_tool("intelligence_review_devpost_candidates", {"candidates": [candidate], "evidence": []})
+    assert not response.is_error
+    data = response.structured_content
+    assert data["candidate_count"] == 1 and data["network_performed"] is False
+    assert data["results"][0]["success_probability"] is None
+
+
+def test_concept_and_adaptive_cli_default_to_offline_plans():
+    runner = CliRunner()
+    concept = runner.invoke(cli, ["intelligence", "concept-validate", "--concept", "browser agent prompt injection"])
+    assert concept.exit_code == 0, concept.output
+    assert json.loads(concept.output)["network_performed"] is False
+    adaptive = runner.invoke(cli, ["intelligence", "adaptive-hunt", "--topic", "battery recycling", "--source", "openalex"])
+    assert adaptive.exit_code == 0, adaptive.output
+    data = json.loads(adaptive.output)
+    assert data["network_performed"] is False and data["session_written"] is False

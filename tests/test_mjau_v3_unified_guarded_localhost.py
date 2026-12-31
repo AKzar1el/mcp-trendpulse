@@ -102,7 +102,7 @@ def test_unified_35_tool_guarded_http_stops_without_production_side_effects(tmp_
                 async with Client(endpoint, timeout=60) as client:
                     tools = await client.list_tools()
                     names = {t.name for t in tools}
-                    assert len(names) == len(tools) == 35
+                    assert len(names) == len(tools) == 37
                     assert {
                         "get_news_by_keyword",
                         "intelligence_source_catalog",
@@ -131,7 +131,7 @@ def test_unified_35_tool_guarded_http_stops_without_production_side_effects(tmp_
                             raise_on_error=False,
                         )
                         assert error.is_error
-                    assert len(await client.list_tools()) == 35
+                    assert len(await client.list_tools()) == 37
 
             asyncio.run(exercise())
             assert not (tmp_path / "isolated_budget").exists()

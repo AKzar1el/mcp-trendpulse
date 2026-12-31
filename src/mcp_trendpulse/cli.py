@@ -2496,6 +2496,64 @@ def _load_bounded_intelligence_file(path: Path, max_bytes: int, size_error: str)
     return load_evidence_json(raw, encoding="utf-8-sig")
 
 
+@intelligence.command("concept-validate")
+@click.option("--concept", required=True, help="3-80 character research concept.")
+@click.option("--tag", "stack_tag", default=None,
+              help="Exact Stack Overflow tag; otherwise inferred.")
+@click.option("--dataset", "dataset_id", default="",
+              help="Optional HF public owner/dataset metadata ID.")
+@click.option("--devpost-url", "devpost_urls", multiple=True,
+              help="Up to eight canonical public Devpost software project links for manual comparison.")
+@click.option("--lookback-days", type=click.IntRange(7, 90), default=30, show_default=True)
+@click.option("--limit", type=click.IntRange(1, 10), default=8, show_default=True)
+@click.option("--execute", is_flag=True,
+              help="Use free bounded public requests under existing quota guards.")
+def intelligence_concept_validate(concept, stack_tag, dataset_id, devpost_urls, lookback_days, limit, execute):
+    """Compare evidence and incumbent alternatives; always consider HN and SO."""
+    from mcp_trendpulse.intelligence_concepts import validate_concept
+
+    try:
+        response = validate_concept(
+            concept, stack_tag=stack_tag, dataset_id=dataset_id,
+            devpost_urls=list(devpost_urls),
+            limit=limit, lookback_days=lookback_days, execute=execute,
+        )
+    except (OSError, TypeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(response, ensure_ascii=False, sort_keys=True))
+
+
+@intelligence.command("adaptive-hunt")
+@click.option("--topic", required=True)
+@click.option("--source", "sources", multiple=True)
+@click.option("--lookback-days", type=click.IntRange(7, 90), default=30, show_default=True)
+@click.option("--sample-limit", type=click.IntRange(1, 10), default=5, show_default=True)
+@click.option("--max-passes", type=click.IntRange(1, 3), default=2, show_default=True)
+@click.option("--request-budget", type=click.IntRange(1, 15), default=None)
+@click.option("--relevance-first", is_flag=True)
+@click.option("--alternate-query", "alternate_queries", multiple=True)
+@click.option("--exclude-term", "exclude_terms", multiple=True)
+@click.option("--session-id", default=None, help="Optional opaque local checkpoint ID.")
+@click.option("--resume", is_flag=True, help="Resume the same local configuration.")
+@click.option("--execute", is_flag=True, help="Explicitly use bounded public source requests.")
+def intelligence_adaptive_hunt(topic, sources, lookback_days, sample_limit, max_passes, request_budget,
+                               relevance_first, alternate_queries, exclude_terms, session_id, resume, execute):
+    """Plan or perform bounded adaptive research with optional private local checkpoints."""
+    from mcp_trendpulse.intelligence_adaptive import adaptive_hunt
+
+    try:
+        response = adaptive_hunt(
+            topic, list(sources) or None, lookback_days=lookback_days, execute=execute,
+            sample_limit=sample_limit, max_passes=max_passes, request_budget=request_budget,
+            relevance_first=relevance_first, alternate_queries=list(alternate_queries) or None,
+            exclude_terms=list(exclude_terms) or None, session_id=session_id, resume=resume,
+        )
+    except (OSError, TypeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(response, ensure_ascii=False, sort_keys=True))
+
+
+
 @intelligence.command("observe")
 @click.option("--input-json", "input_path", required=True,
               type=click.Path(exists=True, dir_okay=False, path_type=Path))
