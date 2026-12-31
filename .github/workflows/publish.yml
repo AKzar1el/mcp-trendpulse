@@ -79,10 +79,14 @@ jobs:
           UV_PYTHON: "3.12"
         run: uv run --locked ruff check .
 
-      - name: Build package distributions
+      - name: Build reproducible package distributions
         env:
           UV_PYTHON: "3.12"
-        run: uv build
+        run: |
+          BUILD_VENV="${RUNNER_TEMP}/trendpulse-repro-build"
+          uv venv --python 3.12 "$BUILD_VENV"
+          uv pip sync --require-hashes --python "$BUILD_VENV/bin/python" tools/reproducible-build-requirements.txt
+          "$BUILD_VENV/bin/python" -I scripts/build_reproducible.py --output dist
 
       - name: Verify public package contains approved V1/V2 only
         run: python scripts/check_public_distribution.py dist
@@ -92,13 +96,17 @@ jobs:
           UV_PYTHON: "3.12"
         run: uv run --with twine twine check dist/*
 
-      - name: Smoke test built wheel
+      - name: Smoke test exact built wheel with locked runtime
         run: |
           SMOKE_VENV="${RUNNER_TEMP}/mcp-trendpulse-wheel-smoke"
           uv venv --python 3.12 "$SMOKE_VENV"
-          uv pip install --python "$SMOKE_VENV/bin/python" dist/*.whl
-          "$SMOKE_VENV/bin/python" -c "import mcp_trendpulse"
-          "$SMOKE_VENV/bin/python" scripts/smoke_installed_wheel.py
+          uv export --locked --no-dev --no-emit-project --format requirements-txt --output-file "${RUNNER_TEMP}/trendpulse-runtime.txt"
+          uv pip sync --require-hashes --python "$SMOKE_VENV/bin/python" "${RUNNER_TEMP}/trendpulse-runtime.txt"
+          uv pip install --no-deps --python "$SMOKE_VENV/bin/python" dist/*.whl
+          uv pip check --python "$SMOKE_VENV/bin/python"
+          "$SMOKE_VENV/bin/python" -I scripts/smoke_installed_wheel.py
+          "$SMOKE_VENV/bin/python" -I scripts/verify_packaged_contracts.py
+          "$SMOKE_VENV/bin/python" scripts/audit_release_dependencies.py --mode wheel-smoke
 
       - name: Upload package distributions
         if: github.event_name != 'pull_request'

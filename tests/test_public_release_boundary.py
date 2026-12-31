@@ -9,8 +9,8 @@ ROOT = Path(__file__).resolve().parent.parent
 def test_public_version_and_python_floor():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     manifest = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
-    assert project["project"]["version"] == "0.3.1"
-    assert manifest["version"] == manifest["packages"][0]["version"] == "0.3.1"
+    assert project["project"]["version"] == "0.4.0"
+    assert manifest["version"] == manifest["packages"][0]["version"] == "0.4.0"
     assert project["project"]["requires-python"] == ">=3.11.5"
     for manifest_path in (
         "manifest.json",
@@ -43,6 +43,17 @@ def test_public_build_workflows_gate_artifacts_before_publish():
     for filename in ["ci.yml", "publish.yml"]:
         text = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
         assert step in text
-        build = "scripts/build_reproducible.py --output dist" if filename == "ci.yml" else "uv build"
+        build = "scripts/build_reproducible.py --output dist"
         assert text.index(step) > text.index(build)
         assert text.index(step) < text.index("twine check")
+
+
+def test_publish_uses_exact_checked_distribution_and_locked_runtime():
+    text = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
+    assert "uv pip sync --require-hashes" in text
+    assert "uv pip install --no-deps" in text
+    assert "uv pip check" in text
+    upload = text.index("Upload package distributions")
+    assert text.index("scripts/verify_packaged_contracts.py") < upload
+    assert text.index("scripts/audit_release_dependencies.py --mode wheel-smoke") < upload
+    assert text.index("Download package distributions") > upload
