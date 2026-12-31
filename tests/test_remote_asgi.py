@@ -62,6 +62,16 @@ def test_remote_http_settings_are_fail_closed_and_normalized():
         get_remote_http_settings({"TRENDPULSE_HTTP_ALLOWED_HOSTS": " , "})
 
 
+@pytest.mark.parametrize("path", [
+    "/health", "/ready/", "/.well-known", "/.well-known/oauth-protected-resource/mcp",
+    "/mcp?x", "/mcp#", "/%6dcp", "/a/../mcp", "/a/./mcp", "//mcp",
+    "/mcp//", "/m\ncp", "/a\\mcp", "/a b",
+])
+def test_remote_http_settings_reject_reserved_or_ambiguous_paths(path):
+    with pytest.raises(ValueError, match="TRENDPULSE_HTTP_PATH"):
+        get_remote_http_settings({"TRENDPULSE_HTTP_PATH": path})
+
+
 def test_health_and_readiness_endpoints_have_unique_server_request_ids():
     app = create_app(remote_settings(), disabled_auth_settings())
     with TestClient(app, base_url="http://allowed.test") as client:
@@ -326,3 +336,24 @@ async def test_ingress_cancellation_does_not_strand_slot(monkeypatch):
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
     assert (await _invoke(app, [_body(b"{}")]))[0]["status"] == 200
+
+
+def test_new_fastmcp_unset_host_origin_default_keeps_both_guards(monkeypatch):
+    from types import SimpleNamespace
+
+    settings = SimpleNamespace(json_response=False, debug=False, http_host_origin_protection=None,
+                               http_allowed_hosts=None, http_allowed_origins=None)
+    monkeypatch.setattr(asgi, "fastmcp", SimpleNamespace(settings=settings))
+    app = create_app(remote_settings(), disabled_auth_settings())
+    headers = {"accept": "application/json, text/event-stream", "origin": "https://allowed.test"}
+    payload = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "fixture", "version": "1"},
+    }}
+    with TestClient(app, base_url="http://allowed.test") as client:
+        valid = client.post("/mcp", json=payload, headers=headers)
+        wrong_host = client.post("/mcp", json=payload, headers={**headers, "host": "evil.test"})
+        wrong_origin = client.post("/mcp", json=payload, headers={**headers, "origin": "https://evil.test"})
+    assert valid.status_code == 200
+    assert valid.headers["cache-control"] == "no-store"
+    assert wrong_host.status_code == 421
+    assert wrong_origin.status_code == 403

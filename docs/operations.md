@@ -185,6 +185,9 @@ A candidate image should pass, in order:
 8. no new warning/error burst appears during smoke traffic.
 
 The repository's `Container` workflow automates the first six checks in controlled private mode.
+Its separate [offline authenticated acceptance gate](intelligence-hosted-acceptance.md)
+also exercises synthetic TLS/JWKS, tenant context isolation and restart recovery
+with network isolation. Neither mode establishes production readiness or provider authorization.
 
 ## Secret/configuration handling
 

@@ -9,6 +9,8 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - "src/**"
+      - "scripts/verify_hosted_acceptance.py"
+      - "scripts/verify_packaged_contracts.py"
       - ".github/workflows/container.yml"
   push:
     branches:
@@ -20,6 +22,8 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - "src/**"
+      - "scripts/verify_hosted_acceptance.py"
+      - "scripts/verify_packaged_contracts.py"
       - ".github/workflows/container.yml"
 
 permissions:
@@ -52,6 +56,12 @@ jobs:
           assert not Path('/app/docs/mjau-v3').exists()
           assert importlib.util.find_spec('mcp_trendpulse.mjau_v3') is None
           "
+
+      - name: Verify authenticated hosted acceptance without external network
+        run: |
+          docker run --rm --init --network none \
+            --entrypoint python mcp-trendpulse:ci \
+            -I /app/scripts/verify_hosted_acceptance.py
 
       - name: Start container
         run: |
