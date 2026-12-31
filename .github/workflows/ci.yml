@@ -109,3 +109,4 @@ jobs:
           uv venv --python 3.12 "$SMOKE_VENV"
           uv pip install --python "$SMOKE_VENV/bin/python" dist/*.whl
           "$SMOKE_VENV/bin/python" -c "import mcp_trendpulse"
+          "$SMOKE_VENV/bin/python" -I scripts/verify_packaged_contracts.py
