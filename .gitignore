@@ -13,6 +13,9 @@ build/
 !plugin.json
 !.mcp.json
 !.claude-plugin/plugin.json
+!tools/mcp-conformance/package.json
+!tools/mcp-conformance/package-lock.json
+tools/mcp-conformance/node_modules/
 .coverage
 *.ipynb
 rename_project.py
