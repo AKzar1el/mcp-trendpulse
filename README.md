@@ -12,6 +12,17 @@ The project currently ships as a **community/self-hosted MCP server** and also c
 
 > **Project status:** the local/community server is usable today. The DigestSEO-hosted MCP and public OpenAI plugin are not released yet and should not be treated as available endpoints.
 
+> **v0.4.0 scope:** the package contains the community MCP and opt-in
+> experimental local research tooling. New intelligence, evidence grouping,
+> forecasting and review workflows are not independently validated; no
+> accuracy, productivity, prediction or certification claim is made. The
+> package distributes software, not source datasets. Use only source access
+> and content for which you have permission; honor provider limits, attribution,
+> retention and redistribution restrictions. Local cache expiry is not a
+> deletion guarantee. Hosted production activation, V3 and data redistribution
+> are outside this release scope. See the [release notes](docs/release-v0.4.0.md)
+> and [source rights inventory](docs/intelligence-provider-rights-v8.md).
+
 Engineering context: TrendPulse is part of the [DigestSEO](https://digestseo.com/) MCP ecosystem. It complements [mcp-gsc](https://digestseo.com/gsc-mcp/) for Google Search Console data, [mcp-geo](https://digestseo.com/geo-mcp/) for AI visibility, and [mcp-web-validator](https://digestseo.com/validator-mcp/) for technical web validation. The broader architecture is documented in the [DigestSEO MCP Suite engineering case study](https://tomiseregi.si/projects/digestseo-mcp-suite).
 
 **Start here:** [Install from PyPI](#installation) · [Configure an MCP client](#client-configuration) · [Tool reference](#mcp-tools) · [Command-line usage](#cli) · [Troubleshooting and provider limits](docs/operations.md).
@@ -25,7 +36,7 @@ The PyPI badge identifies the published package. Source-checkout-only features a
 - Search Google News by keyword, location, topic, or publisher domain.
 - Retrieve top news stories.
 - Resolve Google News links and extract article content.
-- Fall back from normal HTTP retrieval to Playwright/Chromium for difficult pages.
+- Use guarded HTTP article retrieval; automatic browser fallback is disabled.
 - Optionally summarize article text with MCP client sampling, with local NLP as a fallback.
 
 ### Trend research
@@ -562,7 +573,7 @@ or `--format text --output-file lifecycle.txt` to preserve the offline report
 as a new UTF-8 file without shell redirection or overwriting saved evidence.
 See the [cross-source report](docs/cross-source-research-report.md) and
 [historical lifecycle](docs/historical-momentum-lifecycle.md) for interpretation
-and coverage limits. This documents the source checkout, not a new PyPI release.
+and coverage limits. See the installed version's CLI help for the available experimental commands.
 
 The separate MCP also provides 18 opportunity investigation lanes, deterministic
 buyer/evidence triage, bounded trend checks, and a time-aware outcome backtest.
@@ -571,8 +582,8 @@ These rank research priorities, **not** startup success probabilities. See
 In source checkouts containing this change, baseline `intelligence_discover_current`
 accepts `compact=True` for a smaller MCP decision brief containing candidates,
 source coverage and buyer/coverage cautions while omitting detailed
-research/notice samples. This option does **not** exist in the currently
-installed v0.3.1 runtime until a later authorized release and source reload.
+research/notice samples. This option does **not** exist in the v0.3.1 runtime. Check the installed
+version before using it.
 The default `compact=False` response remains unchanged; requesting optional
 discovery enrichments requires the full view. The compact view does not make
 the evidence more conclusive or change provider request quotas.

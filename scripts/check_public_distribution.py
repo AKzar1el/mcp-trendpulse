@@ -14,6 +14,32 @@ import zipfile
 from pathlib import Path
 
 
+def assert_software_only(paths: set[str], version: str, kind: str) -> None:
+    """Scope the distribution to Python code and known packaging metadata."""
+    if kind == "wheel":
+        root = f"mcp_trendpulse-{version}.dist-info/"
+        allowed = {root + name for name in (
+            "METADATA", "WHEEL", "entry_points.txt", "top_level.txt", "RECORD", "licenses/LICENSE",
+        )}
+        prefix = "mcp_trendpulse/"
+    elif kind == "sdist":
+        root = f"mcp_trendpulse-{version}/"
+        allowed = {root + name for name in (
+            "LICENSE", "MANIFEST.in", "PKG-INFO", "README.md", "pyproject.toml", "setup.cfg",
+        )}
+        allowed.update(root + "src/mcp_trendpulse.egg-info/" + name for name in (
+            "PKG-INFO", "SOURCES.txt", "dependency_links.txt", "entry_points.txt", "requires.txt", "top_level.txt",
+        ))
+        prefix = root + "src/mcp_trendpulse/"
+    else:
+        raise ValueError("Unsupported distribution type")
+    unexpected = {
+        name for name in paths
+        if name not in allowed and not (name.startswith(prefix) and name.endswith(".py"))
+    }
+    assert not unexpected, f"Unexpected non-software distribution files: {sorted(unexpected)}"
+
+
 def verify(dist_dir: Path) -> dict[str, object]:
     project_root = Path(__file__).resolve().parent.parent
     project = tomllib.loads((project_root / "pyproject.toml").read_text(encoding="utf-8"))
@@ -33,7 +59,8 @@ def verify(dist_dir: Path) -> dict[str, object]:
     assert sdists[0].name == f"mcp_trendpulse-{version}.tar.gz"
 
     with zipfile.ZipFile(wheels[0]) as wheel:
-        wheel_names = set(wheel.namelist())
+        wheel_names = {name for name in wheel.namelist() if not name.endswith("/")}
+        assert_software_only(wheel_names, version, "wheel")
         metadata_name = next(x for x in wheel_names if x.endswith(".dist-info/METADATA"))
         metadata = email.message_from_bytes(wheel.read(metadata_name))
         assert metadata["Version"] == version
@@ -59,6 +86,7 @@ def verify(dist_dir: Path) -> dict[str, object]:
 
     with tarfile.open(sdists[0], "r:gz") as archive:
         sources = {m.name for m in archive.getmembers() if m.isfile()}
+        assert_software_only(sources, version, "sdist")
         assert not any("/mjau_v3/" in n for n in sources)
         # The repository-only suite requires CI, manifests, docs and the
         # unreleased V3 pilot; distributing a partial suite breaks sdist tests.
@@ -76,6 +104,7 @@ def verify(dist_dir: Path) -> dict[str, object]:
         "public_wheel_python_modules": wheel_python_count,
         "public_sdist_entries": len(sources),
         "public_sdist_repo_tests_included": False,
+        "software_only_artifact_members": True,
         "v3_in_public_distribution": False,
         "v3_kept_in_repository": True,
         "security_dependency_floors_enforced": True,
