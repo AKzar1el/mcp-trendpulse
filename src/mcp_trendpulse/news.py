@@ -54,6 +54,7 @@ from mcp_trendpulse.errors import (
     ProviderUnavailableError,
     classify_provider_exception,
 )
+from mcp_trendpulse.provider_health import source_health
 from mcp_trendpulse.provider_metrics import provider_metrics
 from mcp_trendpulse.google_news_safe_decode import decode_google_news_url_pinned
 from mcp_trendpulse.rss_evidence_validation import (
@@ -550,8 +551,12 @@ def _call_google_news(client: GNews, operation: str, *args, **kwargs):
     started = perf_counter()
     provider_metrics.count("news_feed_request")
     try:
-        return getattr(client, operation)(*args, **kwargs)
+        result = getattr(client, operation)(*args, **kwargs)
+        source_health.record("google_news_gnews", "operation_returned")
+        return result
     except (ProviderError, ValueError, TypeError) as exc:
+        source_health.record("google_news_gnews", "rate_limited" if isinstance(exc, ProviderRateLimitError)
+                             else "operation_failed")
         provider_metrics.count("news_feed_error")
         if isinstance(exc, ProviderRateLimitError):
             provider_metrics.count("news_feed_429")
@@ -562,6 +567,8 @@ def _call_google_news(client: GNews, operation: str, *args, **kwargs):
             provider="google_news",
             operation=operation,
         )
+        source_health.record("google_news_gnews", "rate_limited" if isinstance(classified, ProviderRateLimitError)
+                             else "operation_failed")
         provider_metrics.count("news_feed_error")
         if isinstance(classified, ProviderRateLimitError):
             provider_metrics.count("news_feed_429")
