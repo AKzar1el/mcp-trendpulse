@@ -86,6 +86,7 @@ async def test_get_article_content_rejects_invalid_url_before_downloading():
 async def test_download_article_revalidates_decoded_google_news_url():
     google_news_url = "https://news.google.com/rss/articles/CBMi"
     with (
+        patch("mcp_trendpulse.news.socket.getaddrinfo", return_value=_address_info("142.250.191.14")),
         patch("mcp_trendpulse.news.decode_url", return_value="file:///etc/passwd") as decode,
         patch("mcp_trendpulse.news.download_article_with_scraper") as scraper_download,
         patch("mcp_trendpulse.news.download_article_with_playwright", new_callable=AsyncMock) as playwright_download,
