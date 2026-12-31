@@ -142,3 +142,26 @@ def test_compose_invalid_bundle_does_not_create_output(tmp_path):
     result = compose(source, output_file=destination)
     assert result.exit_code != 0 and not result.stdout
     assert not destination.exists()
+
+
+@pytest.mark.parametrize("command", ["compose-signals", "research-report"])
+def test_research_export_stage_failure_never_publishes_partial(monkeypatch, tmp_path, signals, command):
+    from mcp_trendpulse import _safe_export
+
+    source = write_json(tmp_path / "source.json", {"signals": signals})
+    target = tmp_path / "report.json"
+
+    def fail(handle, payload):
+        handle.write(payload[:8])
+        handle.flush()
+        raise OSError("synthetic disk full")
+
+    monkeypatch.setattr(_safe_export, "_write_staged_payload", fail)
+    args = ["intelligence", command, "--input", str(source), "--output-file", str(target)]
+    if command == "research-report":
+        args.extend(["--format", "json"])
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code != 0
+    assert "synthetic disk full" in result.output
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == [source]
