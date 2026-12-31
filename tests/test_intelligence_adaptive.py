@@ -2,6 +2,8 @@ from datetime import date
 import sqlite3
 
 import pytest
+from fastmcp import Client
+from mcp_trendpulse.intelligence_mcp import intel_mcp
 
 from mcp_trendpulse import intelligence_adaptive as adaptive
 
@@ -140,3 +142,13 @@ def test_local_session_cap_rejects_before_provider_call(monkeypatch, tmp_path):
     assert len(calls) == 1
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT COUNT(DISTINCT session) FROM adaptive_hunter_sessions").fetchone()[0] == 1
+
+
+async def test_adaptive_mcp_plan_only():
+    async with Client(intel_mcp) as client:
+        result = await client.call_tool("intelligence_hunt_current", {
+            "topics": ["battery recycling"], "sources": ["openalex"],
+            "adaptive_passes": 2, "request_budget": 2,
+        })
+    assert result.structured_content["network_performed"] is False
+    assert result.structured_content["maximum_request_slots"] == 2

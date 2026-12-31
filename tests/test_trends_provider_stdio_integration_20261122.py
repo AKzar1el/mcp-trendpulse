@@ -41,7 +41,7 @@ def test_live_stdio_reports_sanitized_trends_failure_and_remains_healthy(tmp_pat
         )
         async with Client(transport, timeout=120, init_timeout=150) as client:
             names = {tool.name for tool in await client.list_tools()}
-            assert len(names) == 33
+            assert len(names) == 35
             assert not any(name.startswith("mjau_v3_") for name in names)
             failed = await client.call_tool(
                 "get_ranked_trends",

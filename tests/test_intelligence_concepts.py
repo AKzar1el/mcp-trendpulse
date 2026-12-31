@@ -304,3 +304,21 @@ def test_dataset_metadata_identity_mismatch_is_not_cached_as_observation(monkeyp
     assert result["status"] == "invalid_source_shape"
     assert "wrong/dataset" not in repr(result)
     assert core.collect(plan, fetch=True, cache=store)["cache_hit"]
+
+
+@pytest.mark.asyncio
+async def test_real_inprocess_mcp_discovers_and_calls_concept_preview():
+    from fastmcp import Client
+    from mcp_trendpulse.intelligence_mcp import intel_mcp
+
+    async with Client(intel_mcp) as client:
+        entries = await client.list_tools()
+        names = {tool.name for tool in entries}
+        assert "intelligence_validate_concept" in names
+        result = await client.call_tool(
+            "intelligence_validate_concept",
+            {"concept": "browser agent prompt injection", "execute": False},
+        )
+        assert not result.is_error
+        assert result.structured_content["community_sources_always_considered"] is True
+        assert result.structured_content["network_performed"] is False

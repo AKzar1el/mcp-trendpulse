@@ -7,3 +7,5 @@ The catalogue offers bounded public repository search, dataset card metadata and
 - [Crossref REST metadata](https://www.crossref.org/documentation/retrieve-metadata/rest-api/) is keyless for public use. Exact DOI matching requests one record and selected bibliographic fields, omits abstracts and author details, and refuses mismatches. Missing records do not invalidate a DOI or prove no retraction. The collector serializes Crossref calls and preserves explicit retry windows.
 
 `validate_concept` composes bounded repository, issue, Hacker News and Stack Overflow research with optional dataset metadata. Planning is offline. The result is a research queue, not proof of buyer intent, market size or licensing. Source rights and production authorization remain independent questions.
+
+Use `mcp-trendpulse-cli intelligence concept-validate --concept "browser agent prompt injection"` for a plan, or the optional local intelligence MCP tool `intelligence_validate_concept`. Execute only when source requests are intended.

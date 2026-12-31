@@ -34,7 +34,7 @@ prev = now
 from mcp_trendpulse import intelligence_mcp  # noqa: E402, F401
 
 now = time.perf_counter()
-steps.append({"segment": "import intelligence_mcp register 17 tools", "wall_ms": round((now - prev) * 1000, 2)})
+steps.append({"segment": "import intelligence_mcp register 19 tools", "wall_ms": round((now - prev) * 1000, 2)})
 
 print(json.dumps({"python": sys.version.split()[0], "steps": steps,
                   "sum_segment_wall_ms": round(sum(x["wall_ms"] for x in steps), 2),
