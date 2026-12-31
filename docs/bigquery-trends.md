@@ -117,11 +117,57 @@ The shared local BigQuery budget reached **3/3 for 2026-11-20 UTC**,
 so no additional same-day requests should be made. Do not assume that
 today's or yesterday's partition exists without checking the provider.
 
+## Opt-in local MCP connector
+
+Each operator can connect their own billing-disabled sandbox project through a
+separate local stdio server. The default TrendPulse MCP server and hosted
+service do not expose this credential path. No new dependencies are installed
+unless the optional `bigquery` extra is selected.
+
+1. Select a billing-disabled Google Cloud project and enable the BigQuery API
+   and Cloud Billing API required by the existing independent billing check.
+2. Install Google's [CLI](https://cloud.google.com/sdk/docs/install), then run
+   `gcloud auth application-default login` locally to configure Application
+   Default Credentials. Do not paste credentials or API keys into the MCP
+   client, a tool call, or the repository. The account must have permission to
+   create query jobs and read the selected project's billing status.
+3. Install `mcp-trendpulse[bigquery]` from a release containing the local MCP
+   connector, or start it from the checkout with `uv run --extra bigquery --locked`.
+   Add a separate MCP client configuration using this command:
+
+```json
+{
+  "mcpServers": {
+    "trendpulse-bigquery": {
+      "command": "mcp-trendpulse-bigquery",
+      "env": {
+        "TRENDPULSE_BIGQUERY_PROJECT_ID": "YOUR_UNBILLED_PROJECT"
+      }
+    }
+  }
+}
+```
+
+If launching from the checkout, use `uv` as the command and `run`, `--extra`,
+`bigquery`, `--locked`, `mcp-trendpulse-bigquery` as arguments; set the working
+directory to the checkout. The client must launch the process in the same local
+user profile containing ADC. This is not a remote endpoint or a shared API key.
+
+Use `discover_bigquery_trends` with `country: "GB"`, `kind: "rising"`, and
+`limit: 5` for an offline preview; only set `execute: true` when the user
+explicitly wants a live lookup. A missing project or credentials refuses live
+execution without paid fallback. The connector uses the same SQL, independent
+billing check, dry-run, 100 MiB cap, three daily attempts and local cache as
+`bigquery-discover`. It does not accept SQL, project IDs or credentials as tool
+arguments and must never be exposed via HTTP. A consumer such as DigestSEO can
+use the structured rank evidence from a user's local MCP session; a hosted
+multi-tenant OAuth integration would require a separately reviewed design.
+
 ## Zero automatic paid usage
 
 - The original SQL preview is completely offline. Normal TrendPulse flows do
   not load BigQuery credentials or install its optional SDK.
-- Only the opt-in BigQuery discovery execution flag can create jobs, and only
+- Only an explicit BigQuery discovery execution flag (CLI or local connector) can create jobs, and only
   on a project verified as billing-free. A failed billing check refuses work.
 - Even a no-billing sandbox can exhaust its free quota. Use explicit byte
   caps and local budgets; LIMIT alone does not restrict bytes scanned.

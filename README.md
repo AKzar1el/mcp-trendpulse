@@ -372,7 +372,7 @@ For an offline spreadsheet review, use `rss-compare --older rss-earlier.json --n
 
 **Source checkout (not yet in the published PyPI version):** Extracted-article CLI commands print results without creating JSON files. To opt into file export, pass `--save-json-dir` with an existing directory, for example `uv run mcp-trendpulse-cli keyword "OpenAI" --save-json-dir ./exports`. Output filenames include a short URL hash to distinguish similarly titled articles; existing files are never overwritten, and duplicate destinations or export failures produce errors. The `--headlines-only` mode only exports RSS metadata, not extracted article JSON.
 
-The operator-only `bigquery-sql` command generates a fixed-table, partition-filtered SQL preview for Google's official public Top 25 / Rising datasets. It never submits a job or incurs API usage automatically. See `docs/bigquery-trends.md` for sandbox, query-cost guardrails, and market-coverage limitations.
+The operator-only `bigquery-sql` command generates a fixed-table, partition-filtered SQL preview for Google's official public Top 25 / Rising datasets. It never submits a job or incurs API usage automatically. The separate opt-in local `mcp-trendpulse-bigquery` stdio connector uses operator-owned Google Application Default Credentials and a verified billing-disabled project; it does not change the default or hosted MCP tool surface. See `docs/bigquery-trends.md` for setup, sandbox guardrails, and market-coverage limitations.
 
 `watch` provides opt-in **local manual** threshold rules and idempotent evaluation of user-supplied normalized interest evidence; it does not poll providers, schedule runs, or send external alerts. See `docs/trend-watch.md` before using the commands.
 
