@@ -51,3 +51,16 @@ represented as completed by this experimental local software release. Do not
 treat development tests or local synthetic acceptance as substitutes. Keep the
 V3 and hosted promotion holds intact. No registry or container publication is
 implied by this document.
+
+## Dependency-security note (2026-12-31)
+
+The exact hash-locked runtime audit reports Pillow 13.0.0
+([CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)),
+a moderate ImageMath integer arithmetic availability issue. No fixed public
+PyPI version was available at review. Source and installed Python dependency
+inspection found no ImageMath callers outside Pillow itself; this is a bounded
+reachability assessment, not a proof of absence of all vulnerability paths.
+Pillow remains required by newspaper4k. Do not downgrade its security floor.
+Track the upstream patch and re-audit the installed environment when available.
+The private MCP probe npm lock now audits with zero findings after the Hono
+patch; it is not included in the public distributions.
