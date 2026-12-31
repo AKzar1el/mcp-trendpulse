@@ -42,6 +42,7 @@ dependencies = [
 [project.scripts]
 mcp-trendpulse = "mcp_trendpulse.server:main"
 mcp-trendpulse-cli = "mcp_trendpulse.cli:cli"
+mcp-trendpulse-bigquery = "mcp_trendpulse.bigquery_mcp:main"
 
 [project.optional-dependencies]
 bigquery = [
